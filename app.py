@@ -27,7 +27,7 @@ app = Flask(__name__)
 app.secret_key = os.environ.get('SECRET_KEY', 'super-secret-key-change-me')
 
 CRM_USERNAME = os.environ.get('CRM_USERNAME', 'admin')
-CRM_PASSWORD = os.environ.get('CRM_PASSWORD', 'Mayer2026!') 
+CRM_PASSWORD = os.environ.get('CRM_PASSWORD', 'Mayer2026!')
 
 DATABASE_URL = os.environ.get('DATABASE_URL')
 GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY')
@@ -58,6 +58,7 @@ def get_db_connection():
     conn = psycopg2.connect(DATABASE_URL, sslmode='require')
     return conn
 
+
 def login_required(f):
     from functools import wraps
     @wraps(f)
@@ -66,6 +67,7 @@ def login_required(f):
             return redirect(url_for('login'))
         return f(*args, **kwargs)
     return decorated_function
+
 
 def decode_email_body(msg):
     body = ""
@@ -88,36 +90,39 @@ def decode_email_body(msg):
             body = payload.decode(charset, errors='ignore')
         except Exception:
             body = "[Помилка декодування тексту листа]"
-            
+
     return body.strip()
+
 
 def make_links_clickable(text):
     url_pattern = re.compile(r'(https?://[^\s<]+|www\.[^\s<]+)')
-    
+
     def replace_url(match):
         url = match.group(0)
         trailing = ""
         while url and url[-1] in '.,!?;:)':
             trailing = url[-1] + trailing
             url = url[:-1]
-            
+
         href = url if url.startswith('http') else 'http://' + url
         return f'<a href="{href}" target="_blank" style="color: #0d6efd; text-decoration: underline; font-weight: 500;">{url}</a>{trailing}'
-    
+
     return url_pattern.sub(replace_url, text)
+
 
 def format_text_to_html(raw_text):
     raw_text = raw_text.strip().replace("\r\n", "\n").replace("\r", "\n")
     text_with_links = make_links_clickable(raw_text)
-    
+
     paragraphs = text_with_links.split("\n\n")
     html_paragraphs = []
     for p in paragraphs:
         if p.strip():
             p_formatted = p.strip().replace("\n", "<br>")
             html_paragraphs.append(f'<p style="margin: 0 0 16px 0; line-height: 1.6;">{p_formatted}</p>')
-            
+
     return "".join(html_paragraphs)
+
 
 def get_available_banners():
     banners_dir = os.path.join(app.root_path, 'static', 'banners')
@@ -130,6 +135,7 @@ def get_available_banners():
     ]
     return sorted(files)
 
+
 def get_available_prices():
     prices_dir = os.path.join(app.root_path, 'static', 'prices')
     if not os.path.exists(prices_dir):
@@ -140,6 +146,12 @@ def get_available_prices():
         if os.path.isfile(os.path.join(prices_dir, f)) and f.lower().endswith(allowed_ext)
     ]
     return sorted(files)
+
+
+def normalize_abc_category(val):
+    cleaned = (val or '').strip().upper()
+    return cleaned if cleaned in ('A', 'B', 'C') else ''
+
 
 def send_email_notification(to_email, subject, body_text, promo_banner=None, server_attachments=None, uploaded_files=None, body_html=None):
     if not MAIL_USERNAME or not MAIL_PASSWORD:
@@ -234,10 +246,11 @@ def send_email_notification(to_email, subject, body_text, promo_banner=None, ser
         print(f"❌ Помилка SMTP відправки: {str(e)}")
         return False
 
+
 def init_db():
     conn = get_db_connection()
     cursor = conn.cursor()
-    
+
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS clients (
             id SERIAL PRIMARY KEY,
@@ -250,7 +263,6 @@ def init_db():
             email TEXT,
             website TEXT,
             buyer_type TEXT,
-            abc_category TEXT DEFAULT '',
             acquisition_channel TEXT,
             created_at TEXT,
             brands TEXT,
@@ -270,15 +282,16 @@ def init_db():
             aftermarket_companies TEXT,
             eima_meeting TEXT,
             promo_offer_brand TEXT,
-            promo_offer_part TEXT
+            promo_offer_part TEXT,
+            abc_category TEXT DEFAULT ''
         )
     ''')
-    
+
     cursor.execute("SELECT column_name FROM information_schema.columns WHERE table_name='clients'")
     existing_columns = [row[0] for row in cursor.fetchall()]
-    
+
     new_fields = {
-        'website': 'TEXT', 'buyer_type': 'TEXT', 'abc_category': "TEXT DEFAULT ''", 'acquisition_channel': 'TEXT', 'created_at': 'TEXT', 'brands': 'TEXT', 'position': 'TEXT',
+        'website': 'TEXT', 'buyer_type': 'TEXT', 'acquisition_channel': 'TEXT', 'created_at': 'TEXT', 'brands': 'TEXT', 'position': 'TEXT',
         'contact_person_2': 'TEXT', 'position_2': 'TEXT', 'phone_2': 'TEXT', 'email_2': 'TEXT',
         'interest_level': 'TEXT', 'next_event_date': 'TEXT', 'next_event_type': 'TEXT', 'mayer_reg': 'TEXT',
         'whatsapp_1': 'TEXT', 'whatsapp_2': 'TEXT', 'is_active': 'BOOLEAN DEFAULT TRUE', 'deactivation_reason': 'TEXT',
@@ -286,9 +299,10 @@ def init_db():
         'aftermarket_companies': 'TEXT',
         'eima_meeting': 'TEXT',
         'promo_offer_brand': 'TEXT',
-        'promo_offer_part': 'TEXT'
+        'promo_offer_part': 'TEXT',
+        'abc_category': "TEXT DEFAULT ''"
     }
-    
+
     for field, f_type in new_fields.items():
         if field not in existing_columns:
             cursor.execute(f"ALTER TABLE clients ADD COLUMN {field} {f_type};")
@@ -379,13 +393,15 @@ def init_db():
             datetime.now().strftime("%Y-%m-%d %H:%M")
         )
     )
-    
+
     conn.commit()
     cursor.close()
     conn.close()
 
+
 if DATABASE_URL:
     init_db()
+
 
 @app.route('/login', methods=['GET', 'POST'])
 def login():
@@ -400,10 +416,12 @@ def login():
             error = 'Невірний логін або пароль'
     return render_template('login.html', error=error)
 
+
 @app.route('/logout')
 def logout():
     session.clear()
     return redirect(url_for('login'))
+
 
 @app.route('/')
 @login_required
@@ -413,13 +431,13 @@ def index():
     country_filter = request.args.get('country', '').strip()
     finance_month_filter = request.args.get('finance_month', '').strip()
     status_view = request.args.get('status_view', 'active').strip()
-    
+
     conn = get_db_connection()
-    
+
     with conn.cursor() as fix_cursor:
         fix_cursor.execute("""
-            UPDATE clients 
-            SET country = CASE 
+            UPDATE clients
+            SET country = CASE
                 WHEN LOWER(country) IN ('польша', 'polska', 'poland') THEN 'Польща'
                 WHEN LOWER(country) IN ('украина', 'ukraine') THEN 'Україна'
                 WHEN LOWER(country) IN ('германия', 'deutschland', 'germany') THEN 'Німеччина'
@@ -431,43 +449,43 @@ def index():
                 WHEN LOWER(country) IN ('венгрия', 'hungary') THEN 'Угорщина'
                 WHEN LOWER(country) IN ('румыния', 'romania') THEN 'Румунія'
                 WHEN LOWER(country) IN ('молдова', 'moldova') THEN 'Молдова'
-                ELSE country 
+                ELSE country
             END
             WHERE country IS NOT NULL AND country != '';
         """)
-        
+
         fix_cursor.execute("""
-            UPDATE clients 
-            SET interest_level = 'не опрацьовано' 
+            UPDATE clients
+            SET interest_level = 'не опрацьовано'
             WHERE id NOT IN (SELECT DISTINCT client_id FROM negotiations);
         """)
         conn.commit()
-    
+
     country_cursor = conn.cursor()
     country_cursor.execute("SELECT DISTINCT country FROM clients WHERE country IS NOT NULL AND country != '' ORDER BY country ASC")
     countries = [row[0] for row in country_cursor.fetchall()]
     country_cursor.close()
-    
+
     stats_cursor = conn.cursor()
     stats_cursor.execute("SELECT COUNT(*) FROM clients WHERE is_active IS NOT FALSE")
     total_clients = stats_cursor.fetchone()[0]
-    
+
     stats_cursor.execute("SELECT interest_level, COUNT(*) FROM clients WHERE is_active IS NOT FALSE GROUP BY interest_level")
     raw_interest = stats_cursor.fetchall()
-    
+
     interest_stats = {'не опрацьовано': 0, 'немає зацікавленості': 0, 'середня зацікавленість': 0, 'зацікавленість': 0}
     for row in raw_interest:
         status = row[0] if row[0] else 'не опрацьовано'
         if status in interest_stats:
             interest_stats[status] = row[1]
-            
+
     stats_cursor.execute("SELECT country, COUNT(*) FROM clients WHERE country IS NOT NULL AND country != '' AND is_active IS NOT FALSE GROUP BY country ORDER BY COUNT(*) DESC")
     country_stats = stats_cursor.fetchall()
 
     stats_cursor.execute("SELECT buyer_type, COUNT(*) FROM clients WHERE buyer_type IS NOT NULL AND buyer_type != 'не вказано' AND buyer_type != '' AND is_active IS NOT FALSE GROUP BY buyer_type ORDER BY COUNT(*) DESC")
     buyer_type_stats = stats_cursor.fetchall()
     stats_cursor.close()
-    
+
     dict_cursor = conn.cursor(cursor_factory=DictCursor)
     finance_sql = """
         SELECT sp.id, sp.client_id, sp.planned_amount, sp.month_name, sp.actual_amount, sp.payment_date,
@@ -479,11 +497,11 @@ def index():
     if finance_month_filter:
         finance_sql += " WHERE sp.month_name = %s"
         finance_params.append(finance_month_filter)
-        
+
     finance_sql += " ORDER BY sp.id DESC"
     dict_cursor.execute(finance_sql, finance_params)
     finance_rows = dict_cursor.fetchall()
-    
+
     total_planned = 0
     total_actual = 0
     finance_plans = []
@@ -499,11 +517,11 @@ def index():
             'actual_amount': a_amt, 'payment_date': row['payment_date'] if row['payment_date'] else '-'
         })
     total_remaining = total_planned - total_actual
-    
+
     dict_cursor.execute("""
-        SELECT ld.*, c.name as client_name 
-        FROM lost_demand ld 
-        LEFT JOIN clients c ON ld.client_id = c.id 
+        SELECT ld.*, c.name as client_name
+        FROM lost_demand ld
+        LEFT JOIN clients c ON ld.client_id = c.id
         ORDER BY ld.id DESC
     """)
     raw_demand = dict_cursor.fetchall()
@@ -533,7 +551,7 @@ def index():
     cal_cursor = conn.cursor(cursor_factory=DictCursor)
     cal_cursor.execute("SELECT id, name, country, contact_person, phone, next_event_date, next_event_type FROM clients WHERE next_event_date IS NOT NULL AND next_event_date != '' AND is_active IS NOT FALSE")
     all_raw_cal = cal_cursor.fetchall()
-    
+
     clients_js_data = []
     busy_dates = []
     for r in all_raw_cal:
@@ -549,40 +567,40 @@ def index():
             'next_event_type': str(r['next_event_type']) if r['next_event_type'] else ''
         })
     cal_cursor.close()
-    
+
     cursor = conn.cursor(cursor_factory=DictCursor)
     sql = """
-        SELECT c.*, 
+        SELECT c.*,
                (SELECT MAX(n.date)::TEXT FROM negotiations n WHERE n.client_id = c.id) AS last_activity,
                (SELECT n.result FROM negotiations n WHERE n.client_id = c.id ORDER BY n.id DESC LIMIT 1) AS last_activity_text
-        FROM clients c 
+        FROM clients c
         WHERE 1=1
     """
     params = []
-    
+
     if status_view == 'active':
         sql += " AND c.is_active IS NOT FALSE"
     elif status_view == 'archived':
         sql += " AND c.is_active IS FALSE"
 
     if search_query:
-        sql += " AND (LOWER(c.name) LIKE LOWER(%s) OR LOWER(c.contact_person) LIKE LOWER(%s) OR LOWER(c.brands) LIKE LOWER(%s) OR LOWER(c.country) LIKE LOWER(%s) OR LOWER(c.buyer_type) LIKE LOWER(%s) OR LOWER(c.abc_category) LIKE LOWER(%s) OR LOWER(c.acquisition_channel) LIKE LOWER(%s) OR LOWER(c.aftermarket_companies) LIKE LOWER(%s) OR LOWER(c.promo_offer_brand) LIKE LOWER(%s) OR LOWER(c.promo_offer_part) LIKE LOWER(%s))"
-        params.extend([f"%{search_query}%"] * 10)
-        
+        sql += " AND (LOWER(c.name) LIKE LOWER(%s) OR LOWER(c.contact_person) LIKE LOWER(%s) OR LOWER(c.brands) LIKE LOWER(%s) OR LOWER(c.country) LIKE LOWER(%s) OR LOWER(c.buyer_type) LIKE LOWER(%s) OR LOWER(c.acquisition_channel) LIKE LOWER(%s) OR LOWER(c.aftermarket_companies) LIKE LOWER(%s) OR LOWER(c.promo_offer_brand) LIKE LOWER(%s) OR LOWER(c.promo_offer_part) LIKE LOWER(%s))"
+        params.extend([f"%{search_query}%"] * 9)
+
     if interest_filter:
         sql += " AND c.interest_level = %s"
         params.append(interest_filter)
-        
+
     if country_filter:
         sql += " AND c.country = %s"
         params.append(country_filter)
-        
+
     today_str = datetime.now().strftime("%Y-%m-%d")
     sql += f" ORDER BY (CASE WHEN c.next_event_date = '{today_str}' THEN 0 ELSE 1 END), (CASE WHEN (SELECT MAX(n.date) FROM negotiations n WHERE n.client_id = c.id) IS NULL THEN 1 ELSE 0 END), (SELECT MAX(n.date) FROM negotiations n WHERE n.client_id = c.id) DESC, c.name ASC"
-    
+
     cursor.execute(sql, params)
     raw_clients = cursor.fetchall()
-    
+
     clients = []
     for row in raw_clients:
         clients.append({
@@ -596,7 +614,6 @@ def index():
             'email': row['email'] if row['email'] else '',
             'website': row['website'] if row['website'] else '',
             'buyer_type': row['buyer_type'] if row['buyer_type'] else 'не вказано',
-            'abc_category': row['abc_category'] if 'abc_category' in row and row['abc_category'] else '',
             'acquisition_channel': row['acquisition_channel'] if 'acquisition_channel' in row and row['acquisition_channel'] else '',
             'created_at': str(row['created_at']) if 'created_at' in row and row['created_at'] else '',
             'brands': row['brands'] if row['brands'] else '-',
@@ -611,22 +628,23 @@ def index():
             'eima_meeting': row['eima_meeting'] if 'eima_meeting' in row and row['eima_meeting'] else '',
             'promo_offer_brand': row['promo_offer_brand'] if 'promo_offer_brand' in row and row['promo_offer_brand'] else '',
             'promo_offer_part': row['promo_offer_part'] if 'promo_offer_part' in row and row['promo_offer_part'] else '',
+            'abc_category': normalize_abc_category(row['abc_category']) if 'abc_category' in row and row['abc_category'] else '',
             'is_active': row['is_active'] if row['is_active'] is not None else True,
             'deactivation_reason': row['deactivation_reason'] if row['deactivation_reason'] else ''
         })
     cursor.close()
     dict_cursor.close()
     conn.close()
-    
+
     json_clients = json.dumps(clients_js_data, ensure_ascii=False)
     json_busy_dates = json.dumps(busy_dates, ensure_ascii=False)
-    
+
     return render_template(
-        'index.html', 
-        clients=clients, 
-        countries=countries, 
+        'index.html',
+        clients=clients,
+        countries=countries,
         all_selector_clients=all_selector_clients,
-        search_query=search_query, 
+        search_query=search_query,
         interest_filter=interest_filter,
         country_filter=country_filter,
         finance_month_filter=finance_month_filter,
@@ -635,9 +653,9 @@ def index():
         interest_stats=interest_stats,
         country_stats=country_stats,
         buyer_type_stats=buyer_type_stats,
-        finance_plans=finance_plans, 
-        total_planned=total_planned, 
-        total_actual=total_actual, 
+        finance_plans=finance_plans,
+        total_planned=total_planned,
+        total_actual=total_actual,
         total_remaining=total_remaining,
         json_clients=json_clients,
         json_busy_dates=json_busy_dates,
@@ -649,24 +667,30 @@ def index():
         notes_list=notes_list
     )
 
+
 @app.route('/update_client_abc/<int:client_id>', methods=['POST'])
 @login_required
 def update_client_abc(client_id):
     data = request.get_json(silent=True) or {}
-    abc_val = (data.get('abc_category') or '').strip().upper()
-    if abc_val not in ('A', 'B', 'C', ''):
-        return jsonify({'success': False, 'message': 'Невірна категорія ABC'})
+    raw_val = data.get('abc_category')
+    if raw_val is None:
+        raw_val = request.form.get('abc_category', '')
+
+    cleaned = str(raw_val).strip().upper()
+    if cleaned not in ('', 'A', 'B', 'C'):
+        return jsonify({'success': False, 'message': 'Некоректна категорія ABC'}), 400
 
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("UPDATE clients SET abc_category = %s WHERE id = %s", (abc_val, client_id))
+        cursor.execute("UPDATE clients SET abc_category = %s WHERE id = %s", (cleaned, client_id))
         conn.commit()
         cursor.close()
         conn.close()
-        return jsonify({'success': True, 'abc_category': abc_val})
+        return jsonify({'success': True, 'abc_category': cleaned})
     except Exception as e:
-        return jsonify({'success': False, 'message': str(e)})
+        return jsonify({'success': False, 'message': f'Помилка збереження ABC: {str(e)}'}), 500
+
 
 @app.route('/import_clients_excel', methods=['POST'])
 @login_required
@@ -728,8 +752,7 @@ def import_clients_excel():
                 interest_level = clean_val(row.get('Зацікавленість', '')) or 'не опрацьовано'
                 file_buyer_type = clean_val(row.get('Тип покупця', ''))
                 buyer_type = default_buyer_type if (force_buyer_type or not file_buyer_type) else file_buyer_type
-                raw_abc = (clean_val(row.get('ABC-аналіз', '')) or clean_val(row.get('ABC', ''))).upper()
-                abc_category = raw_abc if raw_abc in ('A', 'B', 'C') else ''
+                abc_category = normalize_abc_category(clean_val(row.get('ABC категорія', '')) or clean_val(row.get('ABC', '')))
 
                 if email_val:
                     cursor.execute(
@@ -744,17 +767,17 @@ def import_clients_excel():
 
                 cursor.execute("""
                     INSERT INTO clients (
-                        name, country, address, website, buyer_type, abc_category, acquisition_channel,
+                        name, country, address, website, buyer_type, acquisition_channel,
                         contact_person, position, phone, whatsapp_1, email,
                         contact_person_2, position_2, phone_2, whatsapp_2, email_2,
-                        interest_level, deal_stage, mayer_reg, is_active, created_at
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'none', 'Ні', TRUE, %s)
+                        interest_level, deal_stage, mayer_reg, abc_category, is_active, created_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'none', 'Ні', %s, TRUE, %s)
                     RETURNING id
                 """, (
-                    name, country, address, website, buyer_type, abc_category, default_channel,
+                    name, country, address, website, buyer_type, default_channel,
                     contact_person, position, phone, whatsapp_1, email_val,
                     contact_person_2, position_2, phone_2, whatsapp_2, email_2,
-                    interest_level, today_date_only
+                    interest_level, abc_category, today_date_only
                 ))
                 new_client_id = cursor.fetchone()[0]
 
@@ -799,10 +822,10 @@ def import_clients_excel():
                 if not cursor.fetchone():
                     cursor.execute("""
                         INSERT INTO clients (
-                            name, country, website, buyer_type, abc_category, acquisition_channel, brands,
+                            name, country, website, buyer_type, acquisition_channel, brands,
                             contact_person, phone, email, interest_level,
-                            deal_stage, mayer_reg, is_active, created_at
-                        ) VALUES (%s, %s, %s, %s, '', %s, %s, %s, %s, %s, 'не опрацьовано', 'none', 'Ні', TRUE, %s)
+                            deal_stage, mayer_reg, abc_category, is_active, created_at
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'не опрацьовано', 'none', 'Ні', '', TRUE, %s)
                         RETURNING id
                     """, (
                         name, default_country, website, default_buyer_type, default_channel,
@@ -824,6 +847,7 @@ def import_clients_excel():
 
     return redirect(url_for('index'))
 
+
 @app.route('/add_note', methods=['POST'])
 @login_required
 def add_note():
@@ -831,7 +855,7 @@ def add_note():
     content = request.form.get('content', '').strip()
     tag = request.form.get('tag', 'Нотатка').strip()
     ink_color = request.form.get('ink_color', '#1e3a8a').strip()
-    
+
     if content:
         conn = get_db_connection()
         cursor = conn.cursor()
@@ -845,6 +869,7 @@ def add_note():
         conn.close()
     return redirect(url_for('index', tab='notepad'))
 
+
 @app.route('/edit_note/<int:note_id>', methods=['POST'])
 @login_required
 def edit_note(note_id):
@@ -852,7 +877,7 @@ def edit_note(note_id):
     content = request.form.get('content', '').strip()
     tag = request.form.get('tag', 'Нотатка').strip()
     ink_color = request.form.get('ink_color', '#1e3a8a').strip()
-    
+
     if content:
         conn = get_db_connection()
         cursor = conn.cursor()
@@ -865,6 +890,7 @@ def edit_note(note_id):
         conn.close()
     return redirect(url_for('index', tab='notepad'))
 
+
 @app.route('/delete_note/<int:note_id>', methods=['POST'])
 @login_required
 def delete_note(note_id):
@@ -876,16 +902,17 @@ def delete_note(note_id):
     conn.close()
     return redirect(url_for('index', tab='notepad'))
 
+
 @app.route('/toggle_client_status/<int:client_id>', methods=['POST'])
 @login_required
 def toggle_client_status(client_id):
     action = request.form.get('action')
     reason = request.form.get('reason', '').strip()
-    
+
     conn = get_db_connection()
     cursor = conn.cursor()
     current_date = datetime.now().strftime("%Y-%m-%d %H:%M")
-    
+
     if action == 'deactivate':
         cursor.execute("UPDATE clients SET is_active = FALSE, deactivation_reason = %s WHERE id = %s", (reason, client_id))
         log_text = f"⛔ [ДЕАКТИВАЦІЯ ЛІДА] Клієнта переведено в архів. Причина: {reason or 'Не вказано'}"
@@ -894,39 +921,41 @@ def toggle_client_status(client_id):
         cursor.execute("UPDATE clients SET is_active = TRUE, deactivation_reason = NULL WHERE id = %s", (client_id,))
         log_text = "🟢 [АКТИВАЦІЯ ЛІДА] Клієнта відновлено з архіву в активну базу."
         cursor.execute("INSERT INTO negotiations (client_id, date, result, author) VALUES (%s, %s, %s, %s)", (client_id, current_date, log_text, 'CEO'))
-        
+
     conn.commit()
     cursor.close()
     conn.close()
     return redirect(url_for('client_detail', client_id=client_id))
+
 
 @app.route('/refuse_deal/<int:client_id>', methods=['POST'])
 @login_required
 def refuse_deal(client_id):
     reason = request.form.get('reason', '').strip()
     author = request.form.get('author', 'Продажі').strip() or 'Продажі'
-    
+
     if reason:
         conn = get_db_connection()
         cursor = conn.cursor()
         current_date = datetime.now().strftime("%Y-%m-%d %H:%M")
-        
+
         cursor.execute(
             "UPDATE clients SET deal_stage = 'refused' WHERE id = %s",
             (client_id,)
         )
-        
+
         log_text = f"❌ [ВІДМОВА ВІД УГОДИ] Причина: {reason}"
         cursor.execute(
             "INSERT INTO negotiations (client_id, date, result, author) VALUES (%s, %s, %s, %s)",
             (client_id, current_date, log_text, author)
         )
-        
+
         conn.commit()
         cursor.close()
         conn.close()
-        
+
     return redirect(url_for('client_detail', client_id=client_id))
+
 
 @app.route('/add_quick_sale/<int:client_id>', methods=['POST'])
 @login_required
@@ -936,30 +965,30 @@ def add_quick_sale(client_id):
     payment_date = request.form.get('payment_date', '').strip()
     month_name = request.form.get('month_name', '').strip()
     next_action_days = int(request.form.get('next_action_days', 7))
-    
+
     if not payment_date:
         payment_date = datetime.now().strftime("%Y-%m-%d")
-        
+
     ukr_months = ["Січень", "Лютий", "Березень", "Квітень", "Травень", "Червень", "Липень", "Серпень", "Вересень", "Жовтень", "Листопад", "Грудень"]
     if not month_name:
         month_idx = datetime.now().month - 1
         month_name = ukr_months[month_idx]
-        
+
     try:
         amt_val = float(amount)
     except Exception:
         amt_val = 0.0
-        
+
     if amt_val > 0:
         conn = get_db_connection()
         cursor = conn.cursor()
-        
+
         cursor.execute(
             "SELECT id, actual_amount, planned_amount FROM sales_plans WHERE client_id = %s ORDER BY id DESC LIMIT 1",
             (client_id,)
         )
         existing_plan = cursor.fetchone()
-        
+
         if existing_plan:
             plan_id = existing_plan[0]
             current_actual = float(existing_plan[1] or 0)
@@ -973,49 +1002,50 @@ def add_quick_sale(client_id):
                 "INSERT INTO sales_plans (client_id, planned_amount, month_name, actual_amount, payment_date) VALUES (%s, %s, %s, %s, %s)",
                 (client_id, 0.0, month_name, amt_val, payment_date)
             )
-        
+
         try:
             p_date_obj = datetime.strptime(payment_date, "%Y-%m-%d")
             next_date = (p_date_obj + timedelta(days=next_action_days)).strftime("%Y-%m-%d")
         except Exception:
             next_date = (datetime.now() + timedelta(days=next_action_days)).strftime("%Y-%m-%d")
-            
+
         cursor.execute(
             "UPDATE clients SET deal_stage = 'paid', next_event_date = %s, next_event_type = 'call' WHERE id = %s",
             (next_date, client_id)
         )
-        
+
         inv_text = f" Рахунок/ТТН: {invoice_no}." if invoice_no else ""
         current_dt = datetime.now().strftime("%Y-%m-%d %H:%M")
         log_text = f"💰 [ОПЛАТА] Надійшло {amt_val:,.2f} EUR.{inv_text} Автоматично призначено контроль отримання товару на {next_date}."
-        
+
         cursor.execute(
             "INSERT INTO negotiations (client_id, date, result, author) VALUES (%s, %s, %s, %s)",
             (client_id, current_dt, log_text, 'Продажі')
         )
-        
+
         conn.commit()
         cursor.close()
         conn.close()
-        
+
     return redirect(url_for('client_detail', client_id=client_id))
+
 
 @app.route('/detect_brands_ai/<int:client_id>', methods=['POST'])
 @login_required
 def detect_brands_ai(client_id):
     if not GEMINI_API_KEY:
         return jsonify({'success': False, 'message': 'Змінна GEMINI_API_KEY не налаштована в Render!'})
-        
+
     conn = get_db_connection()
     cursor = conn.cursor(cursor_factory=DictCursor)
     cursor.execute("SELECT id, name, website, brands, aftermarket_companies FROM clients WHERE id = %s", (client_id,))
     client = cursor.fetchone()
-    
+
     if not client or not client['website']:
         cursor.close()
         conn.close()
         return jsonify({'success': False, 'message': 'У клієнта відсутній веб-сайт для аналізу!'})
-        
+
     client_name = client['name']
     site_url = client['website'].strip()
     if not site_url.startswith('http'):
@@ -1025,7 +1055,7 @@ def detect_brands_ai(client_id):
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36'
     }
     extracted_text = ""
-    
+
     try:
         page_res = requests.get(site_url, headers=headers, timeout=8, verify=False)
         if page_res.status_code == 200:
@@ -1036,7 +1066,7 @@ def detect_brands_ai(client_id):
 
             for element in soup(["script", "style", "svg", "noscript"]):
                 element.extract()
-                
+
             raw_page_text = soup.get_text(separator=' ', strip=True)
             extracted_text = f"{meta_brand_text} {raw_page_text}"[:40000]
     except Exception as e:
@@ -1077,50 +1107,50 @@ def detect_brands_ai(client_id):
     Дозволені значення для aftermarket: "Granit Parts", "Kramp", "Industriehof", "Bepco", "Bellota", "Frank Walz", "Molbro", "Waryński", "Premium Parts".
     Без markdown (без ```), без лапок на початку/кінці і без жодних додаткових пояснень.
     """
-    
+
     try:
         host = "generativelanguage.googleapis.com"
         model_path = "v1beta/models/gemini-3.6-flash:generateContent"
         url = "https://" + host + "/" + model_path + "?key=" + str(GEMINI_API_KEY).strip()
-        
+
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.0}
         }
-        
+
         res = requests.post(url, json=payload, timeout=15)
         res_data = res.json()
-        
+
         if 'error' in res_data:
             cursor.close()
             conn.close()
             return jsonify({'success': False, 'message': f"Помилка API: {res_data['error'].get('message')}"})
-            
+
         raw_text = res_data['candidates'][0]['content']['parts'][0]['text']
         raw_text = raw_text.replace('```json', '').replace('```', '').strip()
         result_data = json.loads(raw_text)
-        
+
         detected_brands = result_data.get('brands', [])
         detected_aftermarket = result_data.get('aftermarket', [])
-        
+
         final_brands_str = ", ".join(sorted(detected_brands)) if detected_brands else "-"
-        
+
         current_aftermarket = [a.strip() for a in (client['aftermarket_companies'] or '').split(',') if a.strip() and a.strip() != '-']
         final_aftermarket_set = set(current_aftermarket + detected_aftermarket)
         final_aftermarket_str = ", ".join(sorted(final_aftermarket_set)) if final_aftermarket_set else "-"
-        
-        cursor.execute("UPDATE clients SET brands = %s, aftermarket_companies = %s WHERE id = %s", 
+
+        cursor.execute("UPDATE clients SET brands = %s, aftermarket_companies = %s WHERE id = %s",
                        (final_brands_str, final_aftermarket_str, client_id))
         conn.commit()
         cursor.close()
         conn.close()
-        
+
         msg_parts = []
         if detected_brands:
             msg_parts.append(f"Бренди: {', '.join(detected_brands)}")
         if detected_aftermarket:
             msg_parts.append(f"Aftermarket: {', '.join(detected_aftermarket)}")
-            
+
         return jsonify({
             'success': True,
             'brands': detected_brands,
@@ -1128,11 +1158,12 @@ def detect_brands_ai(client_id):
             'detected_aftermarket': detected_aftermarket,
             'message': f"ШІ оновив дані: {'; '.join(msg_parts) if msg_parts else 'жодного зі списку не знайдено'}"
         })
-        
+
     except Exception as e:
         cursor.close()
         conn.close()
         return jsonify({'success': False, 'message': f"Помилка аналізу: {str(e)}"})
+
 
 @app.route('/add_lost_demand', methods=['POST'])
 @login_required
@@ -1143,7 +1174,7 @@ def add_lost_demand():
     quantity = request.form.get('quantity', 1)
     status = request.form.get('status', 'lost')
     note = request.form.get('note', '').strip()
-    
+
     try:
         qty_val = int(quantity)
     except Exception:
@@ -1153,7 +1184,7 @@ def add_lost_demand():
         conn = get_db_connection()
         cursor = conn.cursor()
         created_at = datetime.now().strftime("%Y-%m-%d %H:%M")
-        
+
         cursor.execute(
             """INSERT INTO lost_demand (client_id, article, title, quantity, status, note, created_at)
                VALUES (%s, %s, %s, %s, %s, %s, %s)""",
@@ -1165,7 +1196,8 @@ def add_lost_demand():
 
     if client_id:
         return redirect(url_for('client_detail', client_id=client_id))
-    return redirect(url_for('index', tab='demand'))        
+    return redirect(url_for('index', tab='demand'))
+
 
 @app.route('/delete_lost_demand/<int:demand_id>', methods=['POST'])
 @login_required
@@ -1177,10 +1209,11 @@ def delete_lost_demand(demand_id):
     conn.commit()
     cursor.close()
     conn.close()
-    
+
     if client_id:
         return redirect(url_for('client_detail', client_id=client_id))
     return redirect(url_for('index', tab='demand'))
+
 
 @app.route('/send_client_email', methods=['POST'])
 @login_required
@@ -1193,7 +1226,7 @@ def send_client_email():
     promo_banner = request.form.get('promo_banner', '').strip()
     price_files = request.form.getlist('price_files')
     custom_files = [f for f in request.files.getlist('custom_attachments') if f and f.filename]
-    
+
     if to_email and (body_html or body_text):
         attached_names = list(price_files) + [os.path.basename(f.filename) for f in custom_files]
         success = send_email_notification(
@@ -1209,7 +1242,7 @@ def send_client_email():
             current_date = datetime.now().strftime("%Y-%m-%d %H:%M")
             conn = get_db_connection()
             cursor = conn.cursor()
-            
+
             extras = []
             if promo_banner:
                 extras.append(f"Банер: {promo_banner}")
@@ -1217,7 +1250,7 @@ def send_client_email():
                 extras.append(f"Файли: {', '.join(attached_names)}")
             extras_log = f" (+ {'; '.join(extras)})" if extras else ""
             log_text = f"Надіслано фірмовий HTML-Email{extras_log}. Тема: \"{subject}\""
-            
+
             cursor.execute(
                 "INSERT INTO negotiations (client_id, date, result, author) VALUES (%s, %s, %s, %s)",
                 (client_id, current_date, log_text, 'Продажі')
@@ -1265,6 +1298,7 @@ def save_email_template():
     except Exception as e:
         return jsonify({'success': False, 'message': f'Помилка збереження: {str(e)}'})
 
+
 @app.route('/delete_email_template/<int:template_id>', methods=['POST'])
 @login_required
 def delete_email_template(template_id):
@@ -1279,6 +1313,7 @@ def delete_email_template(template_id):
     except Exception as e:
         return jsonify({'success': False, 'message': f'Помилка видалення: {str(e)}'})
 
+
 @app.route('/sync_emails', methods=['POST'])
 @login_required
 def sync_emails():
@@ -1288,10 +1323,10 @@ def sync_emails():
         mail = imaplib.IMAP4_SSL('mail.adm.tools', 993)
         mail.login(MAIL_USERNAME, MAIL_PASSWORD)
         mail.select("INBOX")
-        
+
         status, response_data = mail.search(None, 'UNSEEN')
         email_ids = response_data[0].split()
-        
+
         if not email_ids:
             mail.close()
             mail.logout()
@@ -1305,10 +1340,10 @@ def sync_emails():
             _, msg_data = mail.fetch(e_id, '(RFC822)')
             raw_email = msg_data[0][1]
             msg = email.message_from_bytes(raw_email)
-            
+
             from_header = msg.get("From", "")
             from_email = email.utils.parseaddr(from_header)[1].lower().strip()
-            
+
             subject_header = msg.get("Subject", "")
             subject_decoded = ""
             for part, encoding in decode_header(subject_header):
@@ -1316,36 +1351,37 @@ def sync_emails():
                     subject_decoded += part.decode(encoding or 'utf-8', errors='ignore')
                 else:
                     subject_decoded += str(part)
-            
+
             cursor.execute(
                 "SELECT id FROM clients WHERE LOWER(email) = %s OR LOWER(email_2) = %s",
                 (from_email, from_email)
             )
             client_row = cursor.fetchone()
-            
+
             if client_row:
                 client_id = client_row[0]
                 email_body = decode_email_body(msg)
-                
+
                 final_history_text = f"[📩 Вхідний лист] Тема: \"{subject_decoded.strip()}\"\n\n{email_body}"
                 current_date = datetime.now().strftime("%Y-%m-%d %H:%M")
-                
+
                 cursor.execute(
                     "INSERT INTO negotiations (client_id, date, result, author) VALUES (%s, %s, %s, %s)",
                     (client_id, current_date, final_history_text, 'Продажі')
                 )
                 mail.store(e_id, '+FLAGS', '\\Seen')
                 imported_count += 1
-        
+
         conn.commit()
         cursor.close()
         conn.close()
         mail.close()
         mail.logout()
-        
+
         return jsonify({'success': True, 'message': f'Синхронізація завершена! Успішно імпортовано відповідей: {imported_count}'})
     except Exception as e:
         return jsonify({'success': False, 'message': f'Помилка IMAP: {str(e)}'})
+
 
 @app.route('/add_task', methods=['POST'])
 @login_required
@@ -1362,6 +1398,7 @@ def add_task():
         conn.close()
     return redirect(url_for('index', tab='tasks'))
 
+
 @app.route('/edit_task/<int:task_id>', methods=['POST'])
 @login_required
 def edit_task(task_id):
@@ -1377,6 +1414,7 @@ def edit_task(task_id):
         conn.close()
     return redirect(url_for('index', tab='tasks'))
 
+
 @app.route('/toggle_task/<int:task_id>', methods=['POST'])
 @login_required
 def toggle_task(task_id):
@@ -1390,6 +1428,7 @@ def toggle_task(task_id):
     conn.close()
     return redirect(url_for('index', tab='tasks'))
 
+
 @app.route('/delete_task/<int:task_id>', methods=['POST'])
 @login_required
 def delete_task(task_id):
@@ -1401,6 +1440,7 @@ def delete_task(task_id):
     conn.close()
     return redirect(url_for('index', tab='tasks'))
 
+
 @app.route('/add_client', methods=['POST'])
 @login_required
 def add_client():
@@ -1408,9 +1448,6 @@ def add_client():
     country = request.form.get('country', '')
     address = request.form.get('address', '')
     buyer_type = request.form.get('buyer_type', '')
-    abc_category = request.form.get('abc_category', '').strip().upper()
-    if abc_category not in ('A', 'B', 'C'):
-        abc_category = ''
     acquisition_channel = request.form.get('acquisition_channel', '').strip()
     created_at = request.form.get('created_at', '').strip()
     if not created_at:
@@ -1428,37 +1465,39 @@ def add_client():
     eima_meeting = request.form.get('eima_meeting', '')
     promo_offer_brand = request.form.get('promo_offer_brand', '').strip()
     promo_offer_part = request.form.get('promo_offer_part', '').strip()
-    
+    abc_category = normalize_abc_category(request.form.get('abc_category', ''))
+
     if interest_level != 'зацікавленість':
         deal_stage = 'none'
 
     selected_brands = request.form.getlist('brands')
     brands = ", ".join(selected_brands) if selected_brands else ""
-    
+
     contact_person = request.form.get('contact_person', '')
     position = request.form.get('position', '')
     phone = request.form.get('phone', '')
     email = request.form.get('email', '')
-    
+
     contact_person_2 = request.form.get('contact_person_2', '')
     position_2 = request.form.get('position_2', '')
     phone_2 = request.form.get('phone_2', '')
     email_2 = request.form.get('email_2', '')
-    
+
     if name:
         conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute(
-            """INSERT INTO clients (name, country, address, contact_person, position, phone, email, website, buyer_type, abc_category, acquisition_channel, created_at, brands, 
-                                   contact_person_2, position_2, phone_2, email_2, interest_level, next_event_date, next_event_type, mayer_reg, whatsapp_1, whatsapp_2, deal_stage, aftermarket_companies, eima_meeting, promo_offer_brand, promo_offer_part) 
+            """INSERT INTO clients (name, country, address, contact_person, position, phone, email, website, buyer_type, acquisition_channel, created_at, brands,
+                                   contact_person_2, position_2, phone_2, email_2, interest_level, next_event_date, next_event_type, mayer_reg, whatsapp_1, whatsapp_2, deal_stage, aftermarket_companies, eima_meeting, promo_offer_brand, promo_offer_part, abc_category)
                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-            (name, country, address, contact_person, position, phone, email, website, buyer_type, abc_category, acquisition_channel, created_at, brands,
-             contact_person_2, position_2, phone_2, email_2, interest_level, next_event_date, next_event_type, mayer_reg, whatsapp_1, whatsapp_2, deal_stage, aftermarket_companies, eima_meeting, promo_offer_brand, promo_offer_part)
+            (name, country, address, contact_person, position, phone, email, website, buyer_type, acquisition_channel, created_at, brands,
+             contact_person_2, position_2, phone_2, email_2, interest_level, next_event_date, next_event_type, mayer_reg, whatsapp_1, whatsapp_2, deal_stage, aftermarket_companies, eima_meeting, promo_offer_brand, promo_offer_part, abc_category)
         )
         conn.commit()
         cursor.close()
         conn.close()
     return redirect(url_for('index'))
+
 
 @app.route('/edit_client/<int:client_id>', methods=['POST'])
 @login_required
@@ -1467,9 +1506,6 @@ def edit_client(client_id):
     country = request.form.get('country', '')
     address = request.form.get('address', '')
     buyer_type = request.form.get('buyer_type', '')
-    abc_category = request.form.get('abc_category', '').strip().upper()
-    if abc_category not in ('A', 'B', 'C'):
-        abc_category = ''
     acquisition_channel = request.form.get('acquisition_channel', '').strip()
     created_at = request.form.get('created_at', '').strip()
     interest_level = request.form.get('interest_level', 'не опрацьовано')
@@ -1484,37 +1520,39 @@ def edit_client(client_id):
     eima_meeting = request.form.get('eima_meeting', '')
     promo_offer_brand = request.form.get('promo_offer_brand', '').strip()
     promo_offer_part = request.form.get('promo_offer_part', '').strip()
-    
+    abc_category = normalize_abc_category(request.form.get('abc_category', ''))
+
     if interest_level != 'зацікавленість':
         deal_stage = 'none'
-        
+
     selected_brands = request.form.getlist('brands')
     brands = ", ".join(selected_brands) if selected_brands else ""
-    
+
     contact_person = request.form.get('contact_person', '')
     position = request.form.get('position', '')
     phone = request.form.get('phone', '')
     email = request.form.get('email', '')
-    
+
     contact_person_2 = request.form.get('contact_person_2', '')
     position_2 = request.form.get('position_2', '')
     phone_2 = request.form.get('phone_2', '')
     email_2 = request.form.get('email_2', '')
-    
+
     if name:
         conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute(
-            """UPDATE clients SET name=%s, country=%s, address=%s, contact_person=%s, position=%s, phone=%s, email=%s, 
-                                  website=%s, buyer_type=%s, abc_category=%s, acquisition_channel=%s, created_at=%s, brands=%s, contact_person_2=%s, position_2=%s, 
-                                  phone_2=%s, email_2=%s, interest_level=%s, next_event_date=%s, next_event_type=%s, mayer_reg=%s, whatsapp_1=%s, whatsapp_2=%s, deal_stage=%s, aftermarket_companies=%s, eima_meeting=%s, promo_offer_brand=%s, promo_offer_part=%s WHERE id=%s""",
-            (name, country, address, contact_person, position, phone, email, website, buyer_type, abc_category, acquisition_channel, created_at, brands,
-             contact_person_2, position_2, phone_2, email_2, interest_level, next_event_date, next_event_type, mayer_reg, whatsapp_1, whatsapp_2, deal_stage, aftermarket_companies, eima_meeting, promo_offer_brand, promo_offer_part, client_id)
+            """UPDATE clients SET name=%s, country=%s, address=%s, contact_person=%s, position=%s, phone=%s, email=%s,
+                                  website=%s, buyer_type=%s, acquisition_channel=%s, created_at=%s, brands=%s, contact_person_2=%s, position_2=%s,
+                                  phone_2=%s, email_2=%s, interest_level=%s, next_event_date=%s, next_event_type=%s, mayer_reg=%s, whatsapp_1=%s, whatsapp_2=%s, deal_stage=%s, aftermarket_companies=%s, eima_meeting=%s, promo_offer_brand=%s, promo_offer_part=%s, abc_category=%s WHERE id=%s""",
+            (name, country, address, contact_person, position, phone, email, website, buyer_type, acquisition_channel, created_at, brands,
+             contact_person_2, position_2, phone_2, email_2, interest_level, next_event_date, next_event_type, mayer_reg, whatsapp_1, whatsapp_2, deal_stage, aftermarket_companies, eima_meeting, promo_offer_brand, promo_offer_part, abc_category, client_id)
         )
         conn.commit()
         cursor.close()
         conn.close()
     return redirect(url_for('client_detail', client_id=client_id))
+
 
 @app.route('/delete_client/<int:client_id>', methods=['POST'])
 @login_required
@@ -1527,6 +1565,7 @@ def delete_client(client_id):
     conn.close()
     return redirect(url_for('index'))
 
+
 @app.route('/add_finance_plan', methods=['POST'])
 @login_required
 def add_finance_plan():
@@ -1535,7 +1574,7 @@ def add_finance_plan():
     month_name = request.form.get('month_name', '')
     actual_amount = request.form.get('actual_amount', 0)
     payment_date = request.form.get('payment_date', '')
-    
+
     try:
         p_amt = float(planned_amount) if planned_amount else 0.0
     except Exception:
@@ -1549,13 +1588,13 @@ def add_finance_plan():
     if client_id:
         conn = get_db_connection()
         cursor = conn.cursor()
-        
+
         cursor.execute(
             "SELECT id, planned_amount, actual_amount FROM sales_plans WHERE client_id = %s ORDER BY id DESC LIMIT 1",
             (client_id,)
         )
         existing = cursor.fetchone()
-        
+
         if existing:
             plan_id = existing[0]
             cur_fact = float(existing[2] or 0)
@@ -1569,11 +1608,12 @@ def add_finance_plan():
                 "INSERT INTO sales_plans (client_id, planned_amount, month_name, actual_amount, payment_date) VALUES (%s, %s, %s, %s, %s)",
                 (client_id, p_amt, month_name, a_amt, payment_date if payment_date else None)
             )
-            
+
         conn.commit()
         cursor.close()
         conn.close()
     return redirect(url_for('index', tab='finance', finance_month=month_name))
+
 
 @app.route('/edit_finance_plan/<int:plan_id>', methods=['POST'])
 @login_required
@@ -1590,6 +1630,7 @@ def edit_finance_plan(plan_id):
     conn.close()
     return redirect(url_for('index', tab='finance', finance_month=month_name))
 
+
 @app.route('/delete_finance_plan/<int:plan_id>', methods=['POST'])
 @login_required
 def delete_finance_plan(plan_id):
@@ -1601,17 +1642,18 @@ def delete_finance_plan(plan_id):
     conn.close()
     return redirect(url_for('index', tab='finance'))
 
+
 @app.route('/client/<int:client_id>', methods=['GET', 'POST'])
 @login_required
 def client_detail(client_id):
     conn = get_db_connection()
     cursor = conn.cursor(cursor_factory=DictCursor)
-    
+
     if request.method == 'POST':
         result_text = request.form.get('result')
-        author = request.form.get('author', 'Продажі') 
+        author = request.form.get('author', 'Продажі')
         contact_type = request.form.get('contact_type', 'call')
-        
+
         type_tags = {
             'call': '[📞 Дзвінок] ',
             'unanswered': '[📵 Недодзвон] ',
@@ -1619,7 +1661,7 @@ def client_detail(client_id):
             'email': '[✉️ Лист] '
         }
         prefix = type_tags.get(contact_type, '')
-        
+
         if result_text:
             final_text = f"{prefix}{result_text}"
             current_date = datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -1629,17 +1671,17 @@ def client_detail(client_id):
             )
             conn.commit()
         return redirect(url_for('client_detail', client_id=client_id))
-        
+
     cursor.execute("SELECT * FROM clients WHERE id = %s", (client_id,))
     raw_client = cursor.fetchone()
-    
+
     client = dict(raw_client) if raw_client else {}
-    fields_to_check = ['buyer_type', 'abc_category', 'acquisition_channel', 'created_at', 'brands', 'website', 'country', 'address', 
-                       'contact_person', 'position', 'phone', 'email', 
-                       'contact_person_2', 'position_2', 'phone_2', 'email_2', 
+    fields_to_check = ['buyer_type', 'acquisition_channel', 'created_at', 'brands', 'website', 'country', 'address',
+                       'contact_person', 'position', 'phone', 'email',
+                       'contact_person_2', 'position_2', 'phone_2', 'email_2',
                        'interest_level', 'next_event_date', 'next_event_type', 'mayer_reg', 'whatsapp_1', 'whatsapp_2',
                        'is_active', 'deactivation_reason', 'deal_stage', 'aftermarket_companies', 'eima_meeting',
-                       'promo_offer_brand', 'promo_offer_part']
+                       'promo_offer_brand', 'promo_offer_part', 'abc_category']
     for field in fields_to_check:
         if field not in client or client[field] is None:
             if field == 'interest_level':
@@ -1652,7 +1694,8 @@ def client_detail(client_id):
                 client[field] = True
             else:
                 client[field] = ''
-    
+    client['abc_category'] = normalize_abc_category(client.get('abc_category', ''))
+
     cursor.execute("SELECT COUNT(*), COALESCE(SUM(actual_amount), 0) FROM sales_plans WHERE client_id = %s AND actual_amount > 0", (client_id,))
     deal_stats_row = cursor.fetchone()
     deal_count = deal_stats_row[0] if deal_stats_row else 0
@@ -1665,8 +1708,8 @@ def client_detail(client_id):
     client_lost_demand = cursor.fetchall()
 
     cursor.execute("""
-        SELECT next_event_date, COUNT(*) 
-        FROM clients 
+        SELECT next_event_date, COUNT(*)
+        FROM clients
         WHERE next_event_date IS NOT NULL AND next_event_date != '' AND is_active IS NOT FALSE
         GROUP BY next_event_date
     """)
@@ -1689,10 +1732,10 @@ def client_detail(client_id):
     cursor.close()
     conn.close()
     return render_template(
-        'client.html', 
-        client=client, 
-        history=history, 
-        client_lost_demand=client_lost_demand, 
+        'client.html',
+        client=client,
+        history=history,
+        client_lost_demand=client_lost_demand,
         json_events_by_date=json_events_by_date,
         deal_count=deal_count,
         deal_total_sum=deal_total_sum,
@@ -1701,6 +1744,7 @@ def client_detail(client_id):
         email_templates=email_templates,
         json_email_templates=json_email_templates
     )
+
 
 @app.route('/edit_negotiation/<int:neg_id>', methods=['POST'])
 @login_required
@@ -1715,6 +1759,7 @@ def edit_negotiation(neg_id):
         cursor.close()
         conn.close()
     return redirect(url_for('client_detail', client_id=client_id))
+
 
 @app.route('/delete_negotiation/<int:neg_id>', methods=['POST'])
 @login_required
@@ -1731,15 +1776,16 @@ def delete_negotiation(neg_id):
     finally:
         cursor.close()
         conn.close()
-        
+
     return redirect(url_for('client_detail', client_id=client_id))
+
 
 @app.route('/export_excel')
 @login_required
 def export_excel():
     search_name = request.args.get('search_name', '').strip()
+    abc_filter = request.args.get('abc', '').strip()
     buyer_type = request.args.get('buyer_type', '').strip()
-    abc_category = request.args.get('abc_category', '').strip()
     acquisition_channel = request.args.get('acquisition_channel', '').strip()
     countries_param = request.args.get('countries', '').strip()
     interest_filter = request.args.get('interest', '').strip()
@@ -1753,13 +1799,13 @@ def export_excel():
     status_view = request.args.get('status_view', 'active').strip()
 
     conn = get_db_connection()
-    
+
     query = """
-        SELECT c.name AS "Назва компанії", 
+        SELECT c.name AS "Назва компанії",
+               COALESCE(NULLIF(c.abc_category, ''), '-') AS "ABC категорія",
                c.created_at AS "Дата додавання в базу",
-               c.abc_category AS "ABC-аналіз",
-               c.interest_level AS "Зацікавленість", 
-               CASE 
+               c.interest_level AS "Зацікавленість",
+               CASE
                    WHEN c.deal_stage = 'request' THEN '1. Запит на підбір запчастин'
                    WHEN c.deal_stage = 'kp_sent' THEN '2. КП надіслано'
                    WHEN c.deal_stage = 'invoice_sent' THEN '3. Рахунок надіслано'
@@ -1768,33 +1814,33 @@ def export_excel():
                    WHEN c.deal_stage = 'refused' THEN 'Відмова'
                    ELSE 'Немає активної угоди'
                END AS "Етап угоди",
-               c.buyer_type AS "Тип покупця", 
+               c.buyer_type AS "Тип покупця",
                c.acquisition_channel AS "Канал залучення",
                c.mayer_reg AS "Реєстрація MAYER PRO",
                c.brands AS "Пріоритетні бренди",
                c.aftermarket_companies AS "Aftermarket оператори",
-               c.website AS "Веб-сайт", 
+               c.website AS "Веб-сайт",
                c.eima_meeting AS "Зустріч EIMA",
                c.promo_offer_brand AS "Цільова КП (Бренд)",
                c.promo_offer_part AS "Цільова КП (Артикул)",
-               c.country AS "Країна", 
+               c.country AS "Країна",
                c.address AS "Адреса",
-               c.contact_person AS "Контактна особа 1", 
-               c.position AS "Посада 1", 
-               c.phone AS "Телефон 1", 
-               c.whatsapp_1 AS "WhatsApp 1", 
+               c.contact_person AS "Контактна особа 1",
+               c.position AS "Посада 1",
+               c.phone AS "Телефон 1",
+               c.whatsapp_1 AS "WhatsApp 1",
                c.email AS "Email 1",
-               c.contact_person_2 AS "Контактна особа 2", 
-               c.position_2 AS "Посада 2", 
-               c.phone_2 AS "Телефон 2", 
-               c.whatsapp_2 AS "WhatsApp 2", 
+               c.contact_person_2 AS "Контактна особа 2",
+               c.position_2 AS "Посада 2",
+               c.phone_2 AS "Телефон 2",
+               c.whatsapp_2 AS "WhatsApp 2",
                c.email_2 AS "Email 2",
-               c.next_event_date AS "Дата наступної події", 
+               c.next_event_date AS "Дата наступної події",
                c.next_event_type AS "Вид наступної події",
                CASE WHEN c.is_active IS FALSE THEN 'Деактивовано (Архів)' ELSE 'Активний' END AS "Статус клієнта",
                c.deactivation_reason AS "Причина деактивації",
                COALESCE(string_agg(n.date || ' [' || n.author || ']: ' || n.result, E'\n'), 'Історія розмов порожня') AS "Опис розмов та активностей"
-        FROM clients c 
+        FROM clients c
         LEFT JOIN negotiations n ON c.id = n.client_id
         WHERE 1=1
     """
@@ -1809,16 +1855,16 @@ def export_excel():
         query += " AND (LOWER(c.name) LIKE LOWER(%s) OR LOWER(c.contact_person) LIKE LOWER(%s) OR LOWER(c.phone) LIKE LOWER(%s) OR LOWER(c.email) LIKE LOWER(%s))"
         params.extend([f"%{search_name}%", f"%{search_name}%", f"%{search_name}%", f"%{search_name}%"])
 
+    if abc_filter:
+        if abc_filter.lower() == 'none':
+            query += " AND (c.abc_category IS NULL OR c.abc_category = '')"
+        else:
+            query += " AND UPPER(COALESCE(c.abc_category, '')) = UPPER(%s)"
+            params.append(abc_filter)
+
     if buyer_type:
         query += " AND LOWER(c.buyer_type) = LOWER(%s)"
         params.append(buyer_type)
-
-    if abc_category:
-        if abc_category == 'none':
-            query += " AND (c.abc_category IS NULL OR c.abc_category = '')"
-        else:
-            query += " AND UPPER(c.abc_category) = UPPER(%s)"
-            params.append(abc_category)
 
     if acquisition_channel:
         if acquisition_channel == 'none':
@@ -1876,21 +1922,22 @@ def export_excel():
         params.append(f"%{last_activity_text}%")
 
     query += " ORDER BY c.name ASC"
-    
+
     df = pd.read_sql(query, conn, params=params if params else None)
     conn.close()
-    
+
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
         df.to_excel(writer, index=False, sheet_name='Клієнти та розмови')
     output.seek(0)
-    
+
     return send_file(
         output,
         mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         as_attachment=True,
         download_name=f'Mayer_CRM_Export_Filtered_{datetime.now().strftime("%Y-%m-%d_%H%M")}.xlsx'
     )
+
 
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
