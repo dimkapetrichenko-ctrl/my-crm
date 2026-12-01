@@ -250,6 +250,7 @@ def init_db():
             email TEXT,
             website TEXT,
             buyer_type TEXT,
+            abc_category TEXT DEFAULT '',
             acquisition_channel TEXT,
             created_at TEXT,
             brands TEXT,
@@ -277,7 +278,7 @@ def init_db():
     existing_columns = [row[0] for row in cursor.fetchall()]
     
     new_fields = {
-        'website': 'TEXT', 'buyer_type': 'TEXT', 'acquisition_channel': 'TEXT', 'created_at': 'TEXT', 'brands': 'TEXT', 'position': 'TEXT',
+        'website': 'TEXT', 'buyer_type': 'TEXT', 'abc_category': "TEXT DEFAULT ''", 'acquisition_channel': 'TEXT', 'created_at': 'TEXT', 'brands': 'TEXT', 'position': 'TEXT',
         'contact_person_2': 'TEXT', 'position_2': 'TEXT', 'phone_2': 'TEXT', 'email_2': 'TEXT',
         'interest_level': 'TEXT', 'next_event_date': 'TEXT', 'next_event_type': 'TEXT', 'mayer_reg': 'TEXT',
         'whatsapp_1': 'TEXT', 'whatsapp_2': 'TEXT', 'is_active': 'BOOLEAN DEFAULT TRUE', 'deactivation_reason': 'TEXT',
@@ -565,8 +566,8 @@ def index():
         sql += " AND c.is_active IS FALSE"
 
     if search_query:
-        sql += " AND (LOWER(c.name) LIKE LOWER(%s) OR LOWER(c.contact_person) LIKE LOWER(%s) OR LOWER(c.brands) LIKE LOWER(%s) OR LOWER(c.country) LIKE LOWER(%s) OR LOWER(c.buyer_type) LIKE LOWER(%s) OR LOWER(c.acquisition_channel) LIKE LOWER(%s) OR LOWER(c.aftermarket_companies) LIKE LOWER(%s) OR LOWER(c.promo_offer_brand) LIKE LOWER(%s) OR LOWER(c.promo_offer_part) LIKE LOWER(%s))"
-        params.extend([f"%{search_query}%"] * 9)
+        sql += " AND (LOWER(c.name) LIKE LOWER(%s) OR LOWER(c.contact_person) LIKE LOWER(%s) OR LOWER(c.brands) LIKE LOWER(%s) OR LOWER(c.country) LIKE LOWER(%s) OR LOWER(c.buyer_type) LIKE LOWER(%s) OR LOWER(c.abc_category) LIKE LOWER(%s) OR LOWER(c.acquisition_channel) LIKE LOWER(%s) OR LOWER(c.aftermarket_companies) LIKE LOWER(%s) OR LOWER(c.promo_offer_brand) LIKE LOWER(%s) OR LOWER(c.promo_offer_part) LIKE LOWER(%s))"
+        params.extend([f"%{search_query}%"] * 10)
         
     if interest_filter:
         sql += " AND c.interest_level = %s"
@@ -595,6 +596,7 @@ def index():
             'email': row['email'] if row['email'] else '',
             'website': row['website'] if row['website'] else '',
             'buyer_type': row['buyer_type'] if row['buyer_type'] else 'не вказано',
+            'abc_category': row['abc_category'] if 'abc_category' in row and row['abc_category'] else '',
             'acquisition_channel': row['acquisition_channel'] if 'acquisition_channel' in row and row['acquisition_channel'] else '',
             'created_at': str(row['created_at']) if 'created_at' in row and row['created_at'] else '',
             'brands': row['brands'] if row['brands'] else '-',
@@ -647,6 +649,25 @@ def index():
         notes_list=notes_list
     )
 
+@app.route('/update_client_abc/<int:client_id>', methods=['POST'])
+@login_required
+def update_client_abc(client_id):
+    data = request.get_json(silent=True) or {}
+    abc_val = (data.get('abc_category') or '').strip().upper()
+    if abc_val not in ('A', 'B', 'C', ''):
+        return jsonify({'success': False, 'message': 'Невірна категорія ABC'})
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("UPDATE clients SET abc_category = %s WHERE id = %s", (abc_val, client_id))
+        conn.commit()
+        cursor.close()
+        conn.close()
+        return jsonify({'success': True, 'abc_category': abc_val})
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)})
+
 @app.route('/import_clients_excel', methods=['POST'])
 @login_required
 def import_clients_excel():
@@ -678,7 +699,7 @@ def import_clients_excel():
         current_date = datetime.now().strftime("%Y-%m-%d %H:%M")
         today_date_only = datetime.now().strftime("%Y-%m-%d")
 
-        # Варіант 1: структурований Excel із заголовками (як "Фермерські господарства від реклами.xlsx")
+        # Варіант 1: структурований Excel із заголовками
         if 'Назва компанії' in cols:
             df_named.columns = cols
             for _, row in df_named.iterrows():
@@ -707,8 +728,9 @@ def import_clients_excel():
                 interest_level = clean_val(row.get('Зацікавленість', '')) or 'не опрацьовано'
                 file_buyer_type = clean_val(row.get('Тип покупця', ''))
                 buyer_type = default_buyer_type if (force_buyer_type or not file_buyer_type) else file_buyer_type
+                raw_abc = (clean_val(row.get('ABC-аналіз', '')) or clean_val(row.get('ABC', ''))).upper()
+                abc_category = raw_abc if raw_abc in ('A', 'B', 'C') else ''
 
-                # Перевірка на дублікат за назвою або Email
                 if email_val:
                     cursor.execute(
                         "SELECT id FROM clients WHERE LOWER(name) = LOWER(%s) OR LOWER(email) = LOWER(%s) OR LOWER(email_2) = LOWER(%s)",
@@ -722,14 +744,14 @@ def import_clients_excel():
 
                 cursor.execute("""
                     INSERT INTO clients (
-                        name, country, address, website, buyer_type, acquisition_channel,
+                        name, country, address, website, buyer_type, abc_category, acquisition_channel,
                         contact_person, position, phone, whatsapp_1, email,
                         contact_person_2, position_2, phone_2, whatsapp_2, email_2,
                         interest_level, deal_stage, mayer_reg, is_active, created_at
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'none', 'Ні', TRUE, %s)
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'none', 'Ні', TRUE, %s)
                     RETURNING id
                 """, (
-                    name, country, address, website, buyer_type, default_channel,
+                    name, country, address, website, buyer_type, abc_category, default_channel,
                     contact_person, position, phone, whatsapp_1, email_val,
                     contact_person_2, position_2, phone_2, whatsapp_2, email_2,
                     interest_level, today_date_only
@@ -777,10 +799,10 @@ def import_clients_excel():
                 if not cursor.fetchone():
                     cursor.execute("""
                         INSERT INTO clients (
-                            name, country, website, buyer_type, acquisition_channel, brands,
+                            name, country, website, buyer_type, abc_category, acquisition_channel, brands,
                             contact_person, phone, email, interest_level,
                             deal_stage, mayer_reg, is_active, created_at
-                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'не опрацьовано', 'none', 'Ні', TRUE, %s)
+                        ) VALUES (%s, %s, %s, %s, '', %s, %s, %s, %s, %s, 'не опрацьовано', 'none', 'Ні', TRUE, %s)
                         RETURNING id
                     """, (
                         name, default_country, website, default_buyer_type, default_channel,
@@ -1386,6 +1408,9 @@ def add_client():
     country = request.form.get('country', '')
     address = request.form.get('address', '')
     buyer_type = request.form.get('buyer_type', '')
+    abc_category = request.form.get('abc_category', '').strip().upper()
+    if abc_category not in ('A', 'B', 'C'):
+        abc_category = ''
     acquisition_channel = request.form.get('acquisition_channel', '').strip()
     created_at = request.form.get('created_at', '').strip()
     if not created_at:
@@ -1424,10 +1449,10 @@ def add_client():
         conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute(
-            """INSERT INTO clients (name, country, address, contact_person, position, phone, email, website, buyer_type, acquisition_channel, created_at, brands, 
+            """INSERT INTO clients (name, country, address, contact_person, position, phone, email, website, buyer_type, abc_category, acquisition_channel, created_at, brands, 
                                    contact_person_2, position_2, phone_2, email_2, interest_level, next_event_date, next_event_type, mayer_reg, whatsapp_1, whatsapp_2, deal_stage, aftermarket_companies, eima_meeting, promo_offer_brand, promo_offer_part) 
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-            (name, country, address, contact_person, position, phone, email, website, buyer_type, acquisition_channel, created_at, brands,
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            (name, country, address, contact_person, position, phone, email, website, buyer_type, abc_category, acquisition_channel, created_at, brands,
              contact_person_2, position_2, phone_2, email_2, interest_level, next_event_date, next_event_type, mayer_reg, whatsapp_1, whatsapp_2, deal_stage, aftermarket_companies, eima_meeting, promo_offer_brand, promo_offer_part)
         )
         conn.commit()
@@ -1442,6 +1467,9 @@ def edit_client(client_id):
     country = request.form.get('country', '')
     address = request.form.get('address', '')
     buyer_type = request.form.get('buyer_type', '')
+    abc_category = request.form.get('abc_category', '').strip().upper()
+    if abc_category not in ('A', 'B', 'C'):
+        abc_category = ''
     acquisition_channel = request.form.get('acquisition_channel', '').strip()
     created_at = request.form.get('created_at', '').strip()
     interest_level = request.form.get('interest_level', 'не опрацьовано')
@@ -1478,9 +1506,9 @@ def edit_client(client_id):
         cursor = conn.cursor()
         cursor.execute(
             """UPDATE clients SET name=%s, country=%s, address=%s, contact_person=%s, position=%s, phone=%s, email=%s, 
-                                  website=%s, buyer_type=%s, acquisition_channel=%s, created_at=%s, brands=%s, contact_person_2=%s, position_2=%s, 
+                                  website=%s, buyer_type=%s, abc_category=%s, acquisition_channel=%s, created_at=%s, brands=%s, contact_person_2=%s, position_2=%s, 
                                   phone_2=%s, email_2=%s, interest_level=%s, next_event_date=%s, next_event_type=%s, mayer_reg=%s, whatsapp_1=%s, whatsapp_2=%s, deal_stage=%s, aftermarket_companies=%s, eima_meeting=%s, promo_offer_brand=%s, promo_offer_part=%s WHERE id=%s""",
-            (name, country, address, contact_person, position, phone, email, website, buyer_type, acquisition_channel, created_at, brands,
+            (name, country, address, contact_person, position, phone, email, website, buyer_type, abc_category, acquisition_channel, created_at, brands,
              contact_person_2, position_2, phone_2, email_2, interest_level, next_event_date, next_event_type, mayer_reg, whatsapp_1, whatsapp_2, deal_stage, aftermarket_companies, eima_meeting, promo_offer_brand, promo_offer_part, client_id)
         )
         conn.commit()
@@ -1606,7 +1634,7 @@ def client_detail(client_id):
     raw_client = cursor.fetchone()
     
     client = dict(raw_client) if raw_client else {}
-    fields_to_check = ['buyer_type', 'acquisition_channel', 'created_at', 'brands', 'website', 'country', 'address', 
+    fields_to_check = ['buyer_type', 'abc_category', 'acquisition_channel', 'created_at', 'brands', 'website', 'country', 'address', 
                        'contact_person', 'position', 'phone', 'email', 
                        'contact_person_2', 'position_2', 'phone_2', 'email_2', 
                        'interest_level', 'next_event_date', 'next_event_type', 'mayer_reg', 'whatsapp_1', 'whatsapp_2',
@@ -1711,6 +1739,7 @@ def delete_negotiation(neg_id):
 def export_excel():
     search_name = request.args.get('search_name', '').strip()
     buyer_type = request.args.get('buyer_type', '').strip()
+    abc_category = request.args.get('abc_category', '').strip()
     acquisition_channel = request.args.get('acquisition_channel', '').strip()
     countries_param = request.args.get('countries', '').strip()
     interest_filter = request.args.get('interest', '').strip()
@@ -1728,6 +1757,7 @@ def export_excel():
     query = """
         SELECT c.name AS "Назва компанії", 
                c.created_at AS "Дата додавання в базу",
+               c.abc_category AS "ABC-аналіз",
                c.interest_level AS "Зацікавленість", 
                CASE 
                    WHEN c.deal_stage = 'request' THEN '1. Запит на підбір запчастин'
@@ -1782,6 +1812,13 @@ def export_excel():
     if buyer_type:
         query += " AND LOWER(c.buyer_type) = LOWER(%s)"
         params.append(buyer_type)
+
+    if abc_category:
+        if abc_category == 'none':
+            query += " AND (c.abc_category IS NULL OR c.abc_category = '')"
+        else:
+            query += " AND UPPER(c.abc_category) = UPPER(%s)"
+            params.append(abc_category)
 
     if acquisition_channel:
         if acquisition_channel == 'none':
