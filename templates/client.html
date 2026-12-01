@@ -3,10 +3,18 @@
 
 <div class="row mb-3">
     <div class="col-md-12 d-flex justify-content-between align-items-center flex-wrap gap-2">
-        <div class="d-flex align-items-center gap-2">
+        <div class="d-flex align-items-center gap-2 flex-wrap">
             <a href="{{ url_for('index') }}" class="btn btn-sm btn-secondary">◀ Назад до списку</a>
             <span class="badge bg-success-subtle text-success border border-success px-3 py-1.5 font-monospace fw-bold" style="font-size: 0.85rem;">
                 🏆 Угод: <strong>{{ deal_count or 0 }}</strong> | Оплачено: <strong>{{ "{:,.2f}".format(deal_total_sum or 0) }} €</strong>
+            </span>
+            <span id="topAbcBadge"
+                  class="badge px-2.5 py-1.5 fw-bold border {{ 'bg-success text-white border-success' if client.abc_category == 'A' else ('bg-warning text-dark border-warning' if client.abc_category == 'B' else ('bg-danger text-white border-danger' if client.abc_category == 'C' else 'bg-light text-muted border-secondary-subtle')) }}"
+                  style="font-size: 0.85rem;">
+                {% if client.abc_category == 'A' %}📊 ABC: 🟢 A (Ключовий)
+                {% elif client.abc_category == 'B' %}📊 ABC: 🟡 B (Середній)
+                {% elif client.abc_category == 'C' %}📊 ABC: 🔴 C (Дрібний)
+                {% else %}📊 ABC: —{% endif %}
             </span>
         </div>
         
@@ -304,18 +312,34 @@
                         </div>
                     </div>
 
-                    <div class="mb-2">
-                        <label class="form-label mb-1"><b>Тип покупця</b></label>
-                        <select name="buyer_type" class="form-select form-select-sm">
-                            <option value="не вказано" {% if client.buyer_type == 'не вказано' or not client.buyer_type %}selected{% endif %}>не вказано</option>
-                            <option value="інтернет-магазин" {% if client.buyer_type == 'інтернет-магазин' %}selected{% endif %}>інтернет-магазин</option>
-                            <option value="гуртовий клієнт" {% if client.buyer_type == 'гуртовий клієнт' %}selected{% endif %}>гуртовий клієнт</option>
-                            <option value="фермерське господарство" {% if client.buyer_type == 'фермерське господарство' %}selected{% endif %}>фермерське господарство</option>
-                            <option value="виробник" {% if client.buyer_type == 'виробник' %}selected{% endif %}>виробник</option>
-                            <option value="надання послуг" {% if client.buyer_type == 'надання послуг' %}selected{% endif %}>надання послуг</option>
-                            <option value="роздрібний покупець" {% if client.buyer_type == 'роздрібний покупець' %}selected{% endif %}>роздрібний покупець</option>
-                            <option value="Дилер сг техніки" {% if client.buyer_type == 'Дилер сг техніки' %}selected{% endif %}>Дилер сг техніки</option>
-                        </select>
+                    <div class="row g-2 mb-2">
+                        <div class="col-7">
+                            <label class="form-label mb-1"><b>Тип покупця</b></label>
+                            <select name="buyer_type" class="form-select form-select-sm">
+                                <option value="не вказано" {% if client.buyer_type == 'не вказано' or not client.buyer_type %}selected{% endif %}>не вказано</option>
+                                <option value="інтернет-магазин" {% if client.buyer_type == 'інтернет-магазин' %}selected{% endif %}>інтернет-магазин</option>
+                                <option value="гуртовий клієнт" {% if client.buyer_type == 'гуртовий клієнт' %}selected{% endif %}>гуртовий клієнт</option>
+                                <option value="фермерське господарство" {% if client.buyer_type == 'фермерське господарство' %}selected{% endif %}>фермерське господарство</option>
+                                <option value="виробник" {% if client.buyer_type == 'виробник' %}selected{% endif %}>виробник</option>
+                                <option value="надання послуг" {% if client.buyer_type == 'надання послуг' %}selected{% endif %}>надання послуг</option>
+                                <option value="роздрібний покупець" {% if client.buyer_type == 'роздрібний покупець' %}selected{% endif %}>роздрібний покупець</option>
+                                <option value="Дилер сг техніки" {% if client.buyer_type == 'Дилер сг техніки' %}selected{% endif %}>Дилер сг техніки</option>
+                            </select>
+                        </div>
+                        <div class="col-5">
+                            <label class="form-label mb-1 d-flex justify-content-between align-items-center">
+                                <b>📊 ABC-аналіз</b>
+                                <small id="abcSaveIndicator" class="text-success fw-bold" style="font-size: 0.7rem; display: none;">✔</small>
+                            </label>
+                            <select name="abc_category" id="client_abc_category"
+                                    class="form-select form-select-sm fw-bold {{ 'bg-success-subtle text-success border-success' if client.abc_category == 'A' else ('bg-warning-subtle text-dark border-warning' if client.abc_category == 'B' else ('bg-danger-subtle text-danger border-danger' if client.abc_category == 'C' else '')) }}"
+                                    onchange="saveClientAbcInstant({{ client.id }}, this)">
+                                <option value="" {% if not client.abc_category %}selected{% endif %}>⚪ —</option>
+                                <option value="A" {% if client.abc_category == 'A' %}selected{% endif %}>🟢 A (Ключовий)</option>
+                                <option value="B" {% if client.abc_category == 'B' %}selected{% endif %}>🟡 B (Середній)</option>
+                                <option value="C" {% if client.abc_category == 'C' %}selected{% endif %}>🔴 C (Дрібний)</option>
+                            </select>
+                        </div>
                     </div>
 
                     <div class="mb-2">
@@ -735,6 +759,67 @@
     let emailTemplatesList = JSON.parse({{ json_email_templates | tojson | safe }});
     const currentClientContactName = {{ (client.contact_person or '') | tojson | safe }};
 
+    function applyAbcSelectStyles(selectEl, val) {
+        selectEl.classList.remove(
+            'bg-success-subtle', 'text-success', 'border-success',
+            'bg-warning-subtle', 'text-dark', 'border-warning',
+            'bg-danger-subtle', 'text-danger', 'border-danger'
+        );
+        if (val === 'A') {
+            selectEl.classList.add('bg-success-subtle', 'text-success', 'border-success');
+        } else if (val === 'B') {
+            selectEl.classList.add('bg-warning-subtle', 'text-dark', 'border-warning');
+        } else if (val === 'C') {
+            selectEl.classList.add('bg-danger-subtle', 'text-danger', 'border-danger');
+        }
+
+        const topBadge = document.getElementById('topAbcBadge');
+        if (topBadge) {
+            topBadge.className = 'badge px-2.5 py-1.5 fw-bold border';
+            if (val === 'A') {
+                topBadge.classList.add('bg-success', 'text-white', 'border-success');
+                topBadge.innerText = '📊 ABC: 🟢 A (Ключовий)';
+            } else if (val === 'B') {
+                topBadge.classList.add('bg-warning', 'text-dark', 'border-warning');
+                topBadge.innerText = '📊 ABC: 🟡 B (Середній)';
+            } else if (val === 'C') {
+                topBadge.classList.add('bg-danger', 'text-white', 'border-danger');
+                topBadge.innerText = '📊 ABC: 🔴 C (Дрібний)';
+            } else {
+                topBadge.classList.add('bg-light', 'text-muted', 'border-secondary-subtle');
+                topBadge.innerText = '📊 ABC: —';
+            }
+        }
+    }
+
+    function saveClientAbcInstant(clientId, selectEl) {
+        const val = selectEl.value;
+        applyAbcSelectStyles(selectEl, val);
+        const indicator = document.getElementById('abcSaveIndicator');
+        if (indicator) {
+            indicator.innerText = '⏳';
+            indicator.style.display = 'inline';
+        }
+
+        fetch(`/update_client_abc/${clientId}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ abc_category: val })
+        })
+        .then(r => r.json())
+        .then(data => {
+            if (data.success && indicator) {
+                indicator.innerText = '✔ Збережено';
+                setTimeout(() => { indicator.style.display = 'none'; }, 1800);
+            } else if (!data.success) {
+                alert(data.message || 'Помилка збереження ABC-категорії');
+            }
+        })
+        .catch(() => {
+            if (indicator) indicator.style.display = 'none';
+        });
+    }
+
     function execEmailCmd(cmd, value = null) {
         const editor = document.getElementById('emailEditor');
         if (!editor) return;
@@ -743,7 +828,7 @@
     }
 
     function insertEmailLink() {
-        const url = prompt('Введіть URL посилання (наприклад, https://mayer-pro.com):', 'https://');
+        const url = prompt('Введіть URL посилання (наприклад, [https://mayer-pro.com](https://mayer-pro.com)):', 'https://');
         if (url && url.trim() !== '' && url.trim() !== 'https://') {
             execEmailCmd('createLink', url.trim());
         }
