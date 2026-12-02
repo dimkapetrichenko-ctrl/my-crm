@@ -550,6 +550,7 @@
         <div class="card shadow-sm mb-3 border-danger">
             <div class="card-header bg-danger text-white py-1.5 fw-bold d-flex justify-content-between align-items-center">
                 <span>📦 Зафіксувати відсутній товар (упущений попит)</span>
+                <span class="badge bg-white text-danger font-monospace" id="cli_ld_preview_badge">Упущена вигода: 0.00 €</span>
             </div>
             <div class="card-body p-2 bg-light" style="font-size: 0.85rem;">
                 <form action="/add_lost_demand" method="POST">
@@ -562,7 +563,16 @@
                             <input type="text" name="title" class="form-control form-control-sm" placeholder="Назва / Бренд (напр: Кільце Väderstad)">
                         </div>
                         <div class="col-md-3">
-                            <input type="number" name="quantity" class="form-control form-control-sm fw-bold" value="1" min="1" placeholder="К-сть">
+                            <input type="number" name="quantity" id="cli_ld_qty" class="form-control form-control-sm fw-bold text-center" value="1" min="1" placeholder="К-сть" oninput="updateClientLostDemandPreview()">
+                        </div>
+                        <div class="col-md-4">
+                            <select name="in_mayer_catalog" class="form-select form-select-sm fw-bold" title="Наявність в каталозі MAYER">
+                                <option value="Ні" selected>❌ Каталог MAYER: Ні</option>
+                                <option value="Так">✅ Каталог MAYER: Так</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <input type="number" step="0.01" min="0" name="price" id="cli_ld_price" class="form-control form-control-sm fw-bold" placeholder="Ціна за 1 шт., €" oninput="updateClientLostDemandPreview()">
                         </div>
                         <div class="col-md-4">
                             <select name="status" class="form-select form-select-sm fw-bold">
@@ -571,7 +581,7 @@
                                 <option value="replaced">🟢 Запропоновано аналог</option>
                             </select>
                         </div>
-                        <div class="col-md-8">
+                        <div class="col-12">
                             <input type="text" name="note" class="form-control form-control-sm" placeholder="Коментар (напр: запропонував аналог 428311 за 160€)">
                         </div>
                     </div>
@@ -583,15 +593,59 @@
                     <div class="fw-bold text-muted mb-1" style="font-size:0.78rem;">Зафіксовані дефіцитні позиції даного клієнта:</div>
                     <ul class="list-group list-group-flush" style="font-size:0.8rem;">
                         {% for item in client_lost_demand %}
-                        <li class="list-group-item d-flex justify-content-between align-items-center p-1">
-                            <div>
-                                <strong class="text-danger">{{ item.article }}</strong> — {{ item.title or '' }} ({{ item.quantity }} шт.)
-                                <br><span class="text-muted small">{{ item.note or '' }}</span>
+                        <li class="list-group-item p-1.5">
+                            <div class="d-flex justify-content-between align-items-start gap-2">
+                                <div>
+                                    <strong class="text-danger">{{ item.article }}</strong> — {{ item.title or '' }} (<strong>{{ item.quantity }} шт.</strong>)
+                                    {% if item.in_mayer_catalog == 'Так' %}
+                                        <span class="badge bg-success-subtle text-success border border-success-subtle" style="font-size: 0.68rem;">✅ MAYER: Так</span>
+                                    {% else %}
+                                        <span class="badge bg-light text-muted border" style="font-size: 0.68rem;">❌ MAYER: Ні</span>
+                                    {% endif %}
+                                    <div class="small text-dark mt-0.5">
+                                        Ціна: <strong class="font-monospace">{{ "{:,.2f}".format(item.price or 0) }} €</strong> ·
+                                        Упущена вигода: <strong class="text-danger font-monospace">{{ "{:,.2f}".format(item.lost_value or 0) }} €</strong>
+                                    </div>
+                                    {% if item.note %}<div class="text-muted small">{{ item.note }}</div>{% endif %}
+                                </div>
+                                <div class="d-flex gap-1">
+                                    <button type="button" class="btn btn-xs btn-outline-primary py-0 px-1" onclick="const f=document.getElementById('edit-ld-{{ item.id }}'); f.style.display = f.style.display === 'none' ? 'block' : 'none';" title="Редагувати">✏️</button>
+                                    <form action="/delete_lost_demand/{{ item.id }}" method="POST" onsubmit="return confirm('Видалити?');">
+                                        <input type="hidden" name="client_id" value="{{ client.id }}">
+                                        <button type="submit" class="btn btn-xs btn-outline-danger py-0 px-1">🗑️</button>
+                                    </form>
+                                </div>
                             </div>
-                            <form action="/delete_lost_demand/{{ item.id }}" method="POST" onsubmit="return confirm('Видалити?');">
-                                <input type="hidden" name="client_id" value="{{ client.id }}">
-                                <button type="submit" class="btn btn-xs btn-outline-danger py-0 px-1">🗑️</button>
-                            </form>
+                            <div id="edit-ld-{{ item.id }}" class="mt-2 p-2 bg-white border rounded" style="display: none;">
+                                <form action="/edit_lost_demand/{{ item.id }}" method="POST">
+                                    <input type="hidden" name="client_id" value="{{ client.id }}">
+                                    <input type="hidden" name="redirect_to" value="client">
+                                    <div class="row g-1 mb-1">
+                                        <div class="col-4"><input type="text" name="article" class="form-control form-control-sm fw-bold" value="{{ item.article }}" required></div>
+                                        <div class="col-5"><input type="text" name="title" class="form-control form-control-sm" value="{{ item.title or '' }}" placeholder="Назва"></div>
+                                        <div class="col-3"><input type="number" name="quantity" class="form-control form-control-sm text-center" value="{{ item.quantity }}" min="1" required></div>
+                                    </div>
+                                    <div class="row g-1 mb-1">
+                                        <div class="col-4">
+                                            <select name="in_mayer_catalog" class="form-select form-select-sm">
+                                                <option value="Ні" {% if item.in_mayer_catalog != 'Так' %}selected{% endif %}>❌ MAYER: Ні</option>
+                                                <option value="Так" {% if item.in_mayer_catalog == 'Так' %}selected{% endif %}>✅ MAYER: Так</option>
+                                            </select>
+                                        </div>
+                                        <div class="col-4"><input type="number" step="0.01" min="0" name="price" class="form-control form-control-sm" value="{{ item.price or 0 }}" placeholder="Ціна €"></div>
+                                        <div class="col-4">
+                                            <select name="status" class="form-select form-select-sm">
+                                                <option value="lost" {% if item.status == 'lost' %}selected{% endif %}>🔴 Відмова</option>
+                                                <option value="waiting" {% if item.status == 'waiting' %}selected{% endif %}>🟡 Очікує</option>
+                                                <option value="replaced" {% if item.status == 'replaced' %}selected{% endif %}>🟢 Аналог</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <input type="text" name="note" class="form-control form-control-sm mb-1" value="{{ item.note or '' }}" placeholder="Коментар">
+                                    <button type="submit" class="btn btn-xs btn-success py-0 px-2 fw-bold">💾 Оновити</button>
+                                    <button type="button" class="btn btn-xs btn-secondary py-0 px-2" onclick="document.getElementById('edit-ld-{{ item.id }}').style.display='none';">Скасувати</button>
+                                </form>
+                            </div>
                         </li>
                         {% endfor %}
                     </ul>
@@ -909,6 +963,16 @@
     let wYear = new Date().getFullYear();
     let wMonth = new Date().getMonth();
     const wMonthNames = ["Січень", "Лютий", "Березень", "Квітень", "Травень", "Червень", "Липень", "Серпень", "Вересень", "Жовтень", "Листопад", "Грудень"];
+
+    function updateClientLostDemandPreview() {
+        const qty = parseFloat(document.getElementById('cli_ld_qty')?.value || '0') || 0;
+        const price = parseFloat(document.getElementById('cli_ld_price')?.value || '0') || 0;
+        const val = Math.max(0, qty * price);
+        const badge = document.getElementById('cli_ld_preview_badge');
+        if (badge) {
+            badge.innerText = 'Упущена вигода: ' + val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+        }
+    }
 
     function previewSelectedBanner(filename) {
         const box = document.getElementById('bannerPreviewBox');
