@@ -60,8 +60,9 @@ def get_db_connection():
 
 
 def calculate_clients_abc(conn, metric='actual', month_filter='', country_filter='',
-                          buyer_type_filter='', channel_filter='', status_filter='all',
-                          threshold_a=80.0, threshold_b=95.0):
+                          countries_filter='', buyer_type_filter='', channel_filter='',
+                          interest_filter='', deal_stage_filter='', brand_filter='',
+                          status_filter='all', threshold_a=80.0, threshold_b=95.0):
     col = 'planned_amount' if metric == 'planned' else 'actual_amount'
     cur = conn.cursor(cursor_factory=DictCursor)
 
@@ -73,6 +74,7 @@ def calculate_clients_abc(conn, metric='actual', month_filter='', country_filter
 
     sql = f"""
         SELECT c.id, c.name, c.country, c.buyer_type, c.acquisition_channel, c.is_active,
+               c.interest_level, c.deal_stage, c.brands,
                c.manual_abc, c.manual_deals_count,
                COALESCE(SUM(sp.{col}), 0) AS total_sum,
                COUNT(CASE WHEN sp.{col} > 0 THEN 1 END) AS auto_deals_count
@@ -86,18 +88,38 @@ def calculate_clients_abc(conn, metric='actual', month_filter='', country_filter
     elif status_filter == 'archived':
         sql += " AND c.is_active IS FALSE"
 
-    if country_filter:
+    if countries_filter:
+        c_list = [x.strip().lower() for x in countries_filter.split(',') if x.strip()]
+        if c_list:
+            placeholders = ', '.join(['%s'] * len(c_list))
+            sql += f" AND LOWER(COALESCE(c.country, '')) IN ({placeholders})"
+            params.extend(c_list)
+    elif country_filter:
         sql += " AND LOWER(COALESCE(c.country, '')) = LOWER(%s)"
         params.append(country_filter)
+
     if buyer_type_filter:
         sql += " AND LOWER(COALESCE(c.buyer_type, 'не вказано')) = LOWER(%s)"
         params.append(buyer_type_filter)
+
     if channel_filter:
         if channel_filter.lower() == 'none':
             sql += " AND (c.acquisition_channel IS NULL OR c.acquisition_channel = '')"
         else:
             sql += " AND LOWER(COALESCE(c.acquisition_channel, '')) = LOWER(%s)"
             params.append(channel_filter)
+
+    if interest_filter:
+        sql += " AND LOWER(COALESCE(c.interest_level, 'не опрацьовано')) = LOWER(%s)"
+        params.append(interest_filter)
+
+    if deal_stage_filter:
+        sql += " AND LOWER(COALESCE(c.deal_stage, 'none')) = LOWER(%s)"
+        params.append(deal_stage_filter)
+
+    if brand_filter:
+        sql += " AND LOWER(COALESCE(c.brands, '')) LIKE LOWER(%s)"
+        params.append(f"%{brand_filter}%")
 
     sql += " GROUP BY c.id"
     cur.execute(sql, params)
@@ -125,6 +147,9 @@ def calculate_clients_abc(conn, metric='actual', month_filter='', country_filter
             'country': r['country'] or '-',
             'buyer_type': r['buyer_type'] or 'не вказано',
             'acquisition_channel': r['acquisition_channel'] or '',
+            'interest_level': r['interest_level'] or 'не опрацьовано',
+            'deal_stage': r['deal_stage'] or 'none',
+            'brands': r['brands'] or '',
             'is_active': r['is_active'] if r['is_active'] is not None else True,
             'manual_abc': manual_cat,
             'amount': round(amt, 2),
@@ -137,7 +162,6 @@ def calculate_clients_abc(conn, metric='actual', month_filter='', country_filter
     grand_total = sum(x['amount'] for x in prepared if x['amount'] > 0)
     total_deals = sum(x['deals_count'] for x in prepared if x['deals_count'] > 0)
 
-    # Calculate metric score (%) for ranking & Pareto classification
     for item in prepared:
         rev_share = (item['amount'] / grand_total * 100.0) if (grand_total > 0 and item['amount'] > 0) else 0.0
         deals_share = (item['deals_count'] / total_deals * 100.0) if (total_deals > 0 and item['deals_count'] > 0) else 0.0
@@ -155,7 +179,7 @@ def calculate_clients_abc(conn, metric='actual', month_filter='', country_filter
             else:
                 score_pct = 0.0
             has_value = score_pct > 0
-        else:  # 'actual' or 'planned'
+        else:
             score_pct = rev_share
             has_value = item['amount'] > 0 and grand_total > 0
 
@@ -205,6 +229,86 @@ def calculate_clients_abc(conn, metric='actual', month_filter='', country_filter
         abc_list.append(item)
 
     return abc_map, abc_list, round(grand_total, 2)
+def parse_float_safe(val, default=0.0):
+    if val is None:
+        return default
+    s = str(val).strip().replace(' ', '').replace(',', '.')
+    if not s:
+        return default
+    try:
+        return max(0.0, float(s))
+    except Exception:
+        return default
+
+
+def style_excel_worksheet(ws, header_fill_hex="1F2937", currency_cols=None, pct_cols=None, int_cols=None, total_row_idx=None):
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.utils import get_column_letter
+
+    currency_cols = set(currency_cols or [])
+    pct_cols = set(pct_cols or [])
+    int_cols = set(int_cols or [])
+
+    header_fill = PatternFill(start_color=header_fill_hex, end_color=header_fill_hex, fill_type="solid")
+    header_font = Font(bold=True, color="FFFFFF", size=10)
+    zebra_fill = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
+    total_fill = PatternFill(start_color="E2E8F0", end_color="E2E8F0", fill_type="solid")
+    thin_side = Side(style="thin", color="CBD5E1")
+    border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+
+    max_row = ws.max_row
+    max_col = ws.max_column
+
+    if max_row >= 1 and max_col >= 1:
+        ws.freeze_panes = "A2"
+        ws.auto_filter.ref = f"A1:{get_column_letter(max_col)}{max_row}"
+
+    for c_idx in range(1, max_col + 1):
+        cell = ws.cell(row=1, column=c_idx)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = border
+    ws.row_dimensions[1].height = 24
+
+    for r_idx in range(2, max_row + 1):
+        is_total = (total_row_idx is not None and r_idx == total_row_idx)
+        for c_idx in range(1, max_col + 1):
+            cell = ws.cell(row=r_idx, column=c_idx)
+            cell.border = border
+            if is_total:
+                cell.fill = total_fill
+                cell.font = Font(bold=True, size=10)
+            elif r_idx % 2 == 1:
+                cell.fill = zebra_fill
+
+            if c_idx in currency_cols:
+                cell.number_format = '#,##0.00'
+                cell.alignment = Alignment(horizontal="right", vertical="center")
+            elif c_idx in pct_cols:
+                cell.number_format = '0.0'
+                cell.alignment = Alignment(horizontal="right", vertical="center")
+            elif c_idx in int_cols:
+                cell.number_format = '#,##0'
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+            else:
+                cell.alignment = Alignment(vertical="center", wrap_text=True)
+
+    for c_idx in range(1, max_col + 1):
+        col_letter = get_column_letter(c_idx)
+        max_len = 0
+        for r_idx in range(1, max_row + 1):
+            v = ws.cell(row=r_idx, column=c_idx).value
+            if v is not None:
+                s = str(v)
+                if s.startswith('='):
+                    max_len = max(max_len, 14)
+                else:
+                    line_max = max((len(p) for p in s.split('\n')), default=0)
+                    max_len = max(max_len, line_max)
+        ws.column_dimensions[col_letter].width = min(max(max_len + 4, 11), 42)
+
+
 def login_required(f):
     from functools import wraps
     @wraps(f)
@@ -491,9 +595,18 @@ def init_db():
             status TEXT DEFAULT 'lost',
             note TEXT,
             created_at TEXT,
+            in_mayer_catalog TEXT DEFAULT 'Ні',
+            price NUMERIC(12, 2) DEFAULT 0,
             FOREIGN KEY (client_id) REFERENCES clients (id) ON DELETE CASCADE
         )
     ''')
+
+    cursor.execute("SELECT column_name FROM information_schema.columns WHERE table_name='lost_demand'")
+    existing_ld_columns = [row[0] for row in cursor.fetchall()]
+    if 'in_mayer_catalog' not in existing_ld_columns:
+        cursor.execute("ALTER TABLE lost_demand ADD COLUMN in_mayer_catalog TEXT DEFAULT 'Ні';")
+    if 'price' not in existing_ld_columns:
+        cursor.execute("ALTER TABLE lost_demand ADD COLUMN price NUMERIC(12, 2) DEFAULT 0;")
 
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS notes (
@@ -657,17 +770,55 @@ def index():
         ORDER BY ld.id DESC
     """)
     raw_demand = dict_cursor.fetchall()
-    lost_demand_list = [dict(d) for d in raw_demand]
+    lost_demand_list = []
+    demand_stats = {
+        'total_count': 0,
+        'total_qty': 0,
+        'total_value': 0.0,
+        'in_catalog_count': 0,
+        'in_catalog_value': 0.0,
+        'not_in_catalog_count': 0,
+        'not_in_catalog_value': 0.0
+    }
+    for d in raw_demand:
+        item = dict(d)
+        qty_i = int(item.get('quantity') or 0)
+        price_f = float(item.get('price') or 0.0)
+        in_cat = 'Так' if str(item.get('in_mayer_catalog') or '').strip().lower() in ('так', 'yes', 'true', '1') else 'Ні'
+        lost_val = round(qty_i * price_f, 2)
+        item['quantity'] = qty_i
+        item['price'] = round(price_f, 2)
+        item['in_mayer_catalog'] = in_cat
+        item['lost_value'] = lost_val
+        lost_demand_list.append(item)
+
+        demand_stats['total_count'] += 1
+        demand_stats['total_qty'] += qty_i
+        demand_stats['total_value'] = round(demand_stats['total_value'] + lost_val, 2)
+        if in_cat == 'Так':
+            demand_stats['in_catalog_count'] += 1
+            demand_stats['in_catalog_value'] = round(demand_stats['in_catalog_value'] + lost_val, 2)
+        else:
+            demand_stats['not_in_catalog_count'] += 1
+            demand_stats['not_in_catalog_value'] = round(demand_stats['not_in_catalog_value'] + lost_val, 2)
 
     dict_cursor.execute("""
-        SELECT article, title, COUNT(*) as request_count, SUM(quantity) as total_qty
+        SELECT article, title,
+               COUNT(*) as request_count,
+               SUM(COALESCE(quantity, 0)) as total_qty,
+               SUM(COALESCE(quantity, 0) * COALESCE(price, 0)) as total_lost_value,
+               MAX(CASE WHEN LOWER(COALESCE(in_mayer_catalog, '')) IN ('так', 'yes', 'true', '1') THEN 'Так' ELSE 'Ні' END) as in_mayer_catalog
         FROM lost_demand
         GROUP BY article, title
-        ORDER BY request_count DESC, total_qty DESC
+        ORDER BY total_lost_value DESC, request_count DESC, total_qty DESC
         LIMIT 10
     """)
     top_demand_raw = dict_cursor.fetchall()
-    top_demand = [dict(t) for t in top_demand_raw]
+    top_demand = []
+    for t in top_demand_raw:
+        td = dict(t)
+        td['total_lost_value'] = round(float(td.get('total_lost_value') or 0.0), 2)
+        top_demand.append(td)
 
     dict_cursor.execute("SELECT * FROM notes ORDER BY id DESC")
     notes_raw = dict_cursor.fetchall()
@@ -747,7 +898,7 @@ def index():
     ]
 
     dict_cursor.execute("""
-        SELECT id, name, country, buyer_type, acquisition_channel, is_active, manual_abc, manual_deals_count
+        SELECT id, name, country, buyer_type, acquisition_channel, interest_level, deal_stage, brands, is_active, manual_abc, manual_deals_count
         FROM clients
         ORDER BY name ASC
     """)
@@ -758,6 +909,9 @@ def index():
             'country': r['country'] or '-',
             'buyer_type': r['buyer_type'] or 'не вказано',
             'acquisition_channel': r['acquisition_channel'] or '',
+            'interest_level': r['interest_level'] or 'не опрацьовано',
+            'deal_stage': r['deal_stage'] or 'none',
+            'brands': r['brands'] or '',
             'is_active': r['is_active'] if r['is_active'] is not None else True,
             'manual_abc': (r['manual_abc'] or '').strip().upper() if r['manual_abc'] else '',
             'manual_deals_count': int(r['manual_deals_count']) if r['manual_deals_count'] is not None else None
@@ -833,6 +987,7 @@ def index():
         json_tasks=json.dumps(tasks, ensure_ascii=False),
         lost_demand_list=lost_demand_list,
         top_demand=top_demand,
+        demand_stats=demand_stats,
         notes_list=notes_list,
         json_abc_sales=json.dumps(abc_sales_data, ensure_ascii=False),
         json_abc_clients=json.dumps(abc_clients_base, ensure_ascii=False)
@@ -1325,15 +1480,19 @@ def detect_brands_ai(client_id):
 @app.route('/add_lost_demand', methods=['POST'])
 @login_required
 def add_lost_demand():
-    client_id = request.form.get('client_id')
+    client_id = request.form.get('client_id', '').strip()
     article = request.form.get('article', '').strip()
     title = request.form.get('title', '').strip()
     quantity = request.form.get('quantity', 1)
     status = request.form.get('status', 'lost')
     note = request.form.get('note', '').strip()
+    in_mayer_catalog = request.form.get('in_mayer_catalog', 'Ні').strip()
+    in_mayer_catalog = 'Так' if in_mayer_catalog.lower() in ('так', 'yes', 'true', '1') else 'Ні'
+    price_val = parse_float_safe(request.form.get('price', 0), 0.0)
+    redirect_to = request.form.get('redirect_to', '').strip()
     
     try:
-        qty_val = int(quantity)
+        qty_val = max(1, int(quantity))
     except Exception:
         qty_val = 1
 
@@ -1343,17 +1502,76 @@ def add_lost_demand():
         created_at = datetime.now().strftime("%Y-%m-%d %H:%M")
         
         cursor.execute(
-            """INSERT INTO lost_demand (client_id, article, title, quantity, status, note, created_at)
-               VALUES (%s, %s, %s, %s, %s, %s, %s)""",
-            (client_id if client_id else None, article, title, qty_val, status, note, created_at)
+            """INSERT INTO lost_demand (client_id, article, title, quantity, status, note, created_at, in_mayer_catalog, price)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            (int(client_id) if client_id.isdigit() else None, article, title, qty_val, status, note, created_at, in_mayer_catalog, price_val)
         )
         conn.commit()
         cursor.close()
         conn.close()
 
-    if client_id:
-        return redirect(url_for('client_detail', client_id=client_id))
-    return redirect(url_for('index', tab='demand'))        
+    if redirect_to == 'demand':
+        return redirect(url_for('index', tab='demand'))
+    if client_id and client_id.isdigit():
+        return redirect(url_for('client_detail', client_id=int(client_id)))
+    return redirect(url_for('index', tab='demand'))
+
+
+@app.route('/edit_lost_demand/<int:demand_id>', methods=['POST'])
+@login_required
+def edit_lost_demand(demand_id):
+    client_id = request.form.get('client_id', '').strip()
+    redirect_to = request.form.get('redirect_to', '').strip()
+    article = request.form.get('article', '').strip()
+    title = request.form.get('title', '').strip()
+    quantity = request.form.get('quantity', 1)
+    status = request.form.get('status', 'lost')
+    note = request.form.get('note', '').strip()
+    in_mayer_catalog = request.form.get('in_mayer_catalog', 'Ні').strip()
+    in_mayer_catalog = 'Так' if in_mayer_catalog.lower() in ('так', 'yes', 'true', '1') else 'Ні'
+    price_val = parse_float_safe(request.form.get('price', 0), 0.0)
+
+    try:
+        qty_val = max(1, int(quantity))
+    except Exception:
+        qty_val = 1
+
+    if article:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            """UPDATE lost_demand
+               SET article = %s, title = %s, quantity = %s, status = %s, note = %s,
+                   in_mayer_catalog = %s, price = %s
+               WHERE id = %s""",
+            (article, title, qty_val, status, note, in_mayer_catalog, price_val, demand_id)
+        )
+        conn.commit()
+        cursor.close()
+        conn.close()
+
+    if redirect_to == 'client' and client_id and client_id.isdigit():
+        return redirect(url_for('client_detail', client_id=int(client_id)))
+    return redirect(url_for('index', tab='demand'))
+
+
+@app.route('/toggle_lost_demand_catalog/<int:demand_id>', methods=['POST'])
+@login_required
+def toggle_lost_demand_catalog(demand_id):
+    data = request.get_json(silent=True) or {}
+    raw_val = str(data.get('in_mayer_catalog', '')).strip().lower()
+    new_val = 'Так' if raw_val in ('так', 'yes', 'true', '1') else 'Ні'
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("UPDATE lost_demand SET in_mayer_catalog = %s WHERE id = %s", (new_val, demand_id))
+        conn.commit()
+        cursor.close()
+        conn.close()
+        return jsonify({'success': True, 'id': demand_id, 'in_mayer_catalog': new_val})
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+
 
 @app.route('/delete_lost_demand/<int:demand_id>', methods=['POST'])
 @login_required
@@ -1369,6 +1587,139 @@ def delete_lost_demand(demand_id):
     if client_id:
         return redirect(url_for('client_detail', client_id=client_id))
     return redirect(url_for('index', tab='demand'))
+
+
+@app.route('/export_lost_demand_excel')
+@login_required
+def export_lost_demand_excel():
+    search_q = request.args.get('search', '').strip().lower()
+    in_catalog_filter = request.args.get('in_catalog', '').strip()
+    status_filter = request.args.get('status', '').strip()
+
+    conn = get_db_connection()
+    cur = conn.cursor(cursor_factory=DictCursor)
+    cur.execute("""
+        SELECT ld.*, c.name AS client_name
+        FROM lost_demand ld
+        LEFT JOIN clients c ON ld.client_id = c.id
+        ORDER BY ld.id DESC
+    """)
+    raw_rows = cur.fetchall()
+    cur.close()
+    conn.close()
+
+    status_labels = {
+        'lost': 'Немає (Відмова)',
+        'waiting': 'В очікуванні поставки',
+        'replaced': 'Заміна / Аналог'
+    }
+
+    filtered = []
+    for r in raw_rows:
+        in_cat = 'Так' if str(r.get('in_mayer_catalog') or '').strip().lower() in ('так', 'yes', 'true', '1') else 'Ні'
+        st = (r.get('status') or 'lost').strip()
+        qty_i = int(r.get('quantity') or 0)
+        price_f = round(float(r.get('price') or 0.0), 2)
+        lost_val = round(qty_i * price_f, 2)
+
+        if in_catalog_filter and in_cat != in_catalog_filter:
+            continue
+        if status_filter and st != status_filter:
+            continue
+        if search_q:
+            haystack = f"{r.get('article') or ''} {r.get('title') or ''} {r.get('client_name') or ''} {r.get('note') or ''}".lower()
+            if search_q not in haystack:
+                continue
+
+        filtered.append({
+            'created_at': r.get('created_at') or '',
+            'article': r.get('article') or '',
+            'title': r.get('title') or '',
+            'client_name': r.get('client_name') or '-',
+            'quantity': qty_i,
+            'in_mayer_catalog': in_cat,
+            'price': price_f,
+            'lost_value': lost_val,
+            'status': status_labels.get(st, st),
+            'note': r.get('note') or ''
+        })
+
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine='openpyxl') as writer:
+        wb = writer.book
+        ws = wb.create_sheet(title='Упущений попит')
+        if 'Sheet' in wb.sheetnames:
+            del wb['Sheet']
+
+        headers = [
+            'Дата', 'Артикул', 'Назва / Бренд', 'Клієнт', 'К-сть',
+            'Наявність в каталозі MAYER', 'Ціна, EUR', 'Вартість упущеної вигоди, EUR',
+            'Статус', 'Коментар'
+        ]
+        ws.append(headers)
+
+        for row_idx, item in enumerate(filtered, start=2):
+            ws.append([
+                item['created_at'],
+                item['article'],
+                item['title'],
+                item['client_name'],
+                item['quantity'],
+                item['in_mayer_catalog'],
+                item['price'],
+                f"=E{row_idx}*G{row_idx}",
+                item['status'],
+                item['note']
+            ])
+
+        total_row_idx = None
+        if filtered:
+            last_data_row = len(filtered) + 1
+            total_row_idx = last_data_row + 1
+            ws.append([
+                'РАЗОМ', '', f'Позицій: {len(filtered)}', '',
+                f"=SUM(E2:E{last_data_row})",
+                '', '',
+                f"=SUM(H2:H{last_data_row})",
+                '', ''
+            ])
+
+        style_excel_worksheet(
+            ws,
+            header_fill_hex="991B1B",
+            currency_cols={7, 8},
+            int_cols={5},
+            total_row_idx=total_row_idx
+        )
+
+        # Аркуш 2: Зведена аналітика
+        ws_sum = wb.create_sheet(title='Зведена аналітика')
+        ws_sum.append(['Категорія каталогу MAYER', 'К-сть запитів', 'Усього шт.', 'Вартість упущеної вигоди, EUR', 'Частка, %'])
+        total_val_all = sum(x['lost_value'] for x in filtered)
+        for cat_label in ['Так', 'Ні']:
+            grp = [x for x in filtered if x['in_mayer_catalog'] == cat_label]
+            g_qty = sum(x['quantity'] for x in grp)
+            g_val = round(sum(x['lost_value'] for x in grp), 2)
+            g_pct = round((g_val / total_val_all * 100.0), 1) if total_val_all > 0 else 0.0
+            ws_sum.append([f'В каталозі MAYER: {cat_label}', len(grp), g_qty, g_val, g_pct])
+        ws_sum.append(['РАЗОМ', len(filtered), sum(x['quantity'] for x in filtered), round(total_val_all, 2), 100.0 if total_val_all > 0 else 0.0])
+
+        style_excel_worksheet(
+            ws_sum,
+            header_fill_hex="1E293B",
+            currency_cols={4},
+            pct_cols={5},
+            int_cols={2, 3},
+            total_row_idx=4
+        )
+
+    output.seek(0)
+    return send_file(
+        output,
+        mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        as_attachment=True,
+        download_name=f'Mayer_CRM_Lost_Demand_{datetime.now().strftime("%Y-%m-%d_%H%M")}.xlsx'
+    )
 
 @app.route('/send_client_email', methods=['POST'])
 @login_required
@@ -1865,7 +2216,18 @@ def client_detail(client_id):
     history = cursor.fetchall()
 
     cursor.execute("SELECT * FROM lost_demand WHERE client_id = %s ORDER BY id DESC", (client_id,))
-    client_lost_demand = cursor.fetchall()
+    raw_client_ld = cursor.fetchall()
+    client_lost_demand = []
+    for ld in raw_client_ld:
+        ld_item = dict(ld)
+        q_i = int(ld_item.get('quantity') or 0)
+        p_f = round(float(ld_item.get('price') or 0.0), 2)
+        in_c = 'Так' if str(ld_item.get('in_mayer_catalog') or '').strip().lower() in ('так', 'yes', 'true', '1') else 'Ні'
+        ld_item['quantity'] = q_i
+        ld_item['price'] = p_f
+        ld_item['in_mayer_catalog'] = in_c
+        ld_item['lost_value'] = round(q_i * p_f, 2)
+        client_lost_demand.append(ld_item)
 
     cursor.execute("""
         SELECT next_event_date, COUNT(*) 
@@ -2174,8 +2536,14 @@ def export_abc_excel():
     metric = request.args.get('metric', 'actual').strip().lower()
     month_filter = request.args.get('month', '').strip()
     country_filter = request.args.get('country', '').strip()
+    countries_filter = request.args.get('countries', '').strip()
     buyer_type_filter = request.args.get('buyer_type', '').strip()
     channel_filter = request.args.get('channel', '').strip()
+    interest_filter = request.args.get('interest', '').strip()
+    deal_stage_filter = request.args.get('deal_stage', '').strip()
+    brand_filter = request.args.get('brand', '').strip()
+    group_filter = request.args.get('group', '').strip()
+    search_filter = request.args.get('search', '').strip().lower()
     status_filter = request.args.get('status', 'all').strip().lower()
     include_zero = request.args.get('include_zero', '0') == '1'
     only_growth = request.args.get('only_growth', '0') == '1'
@@ -2192,8 +2560,12 @@ def export_abc_excel():
         metric=metric,
         month_filter=month_filter,
         country_filter=country_filter,
+        countries_filter=countries_filter,
         buyer_type_filter=buyer_type_filter,
         channel_filter=channel_filter,
+        interest_filter=interest_filter,
+        deal_stage_filter=deal_stage_filter,
+        brand_filter=brand_filter,
         status_filter=status_filter,
         threshold_a=th_a,
         threshold_b=th_b
@@ -2216,16 +2588,25 @@ def export_abc_excel():
         order_map = {'A': 0, 'B': 1, 'C': 2, '': 3}
         abc_list.sort(key=lambda x: (order_map.get(x['manual_abc'], 3), -x['amount'], -x['deals_count'], x['name'].lower()))
 
-    rows_detail = []
-    for idx, item in enumerate(abc_list, 1):
+    filtered_items = []
+    for item in abc_list:
         active_cat = item['manual_abc'] if mode == 'manual' else item['category']
         active_key = active_cat if active_cat in ('A', 'B', 'C') else 'none'
 
         if only_growth and not is_growth_opportunity(item):
             continue
-        if not include_zero and active_key == 'none':
+        if group_filter and active_key != group_filter:
             continue
+        if not include_zero and not group_filter and not only_growth and active_key == 'none':
+            continue
+        if search_filter:
+            hay = f"{item['name']} {item['country']} {item['acquisition_channel']}".lower()
+            if search_filter not in hay:
+                continue
+        filtered_items.append((item, active_key))
 
+    rows_detail = []
+    for idx, (item, active_key) in enumerate(filtered_items, 1):
         rows_detail.append({
             '№': idx if mode == 'manual' else (item['rank'] or '-'),
             'Назва компанії': item['name'],
@@ -2245,9 +2626,13 @@ def export_abc_excel():
             'Рекомендація': recs[active_key]
         })
 
-    total_deals_all = sum(x['deals_count'] for x in abc_list)
+    # Зведена статистика за відфільтрованою вибіркою
+    summary_source = [x[0] for x in filtered_items]
+    filtered_grand_total = sum(x['amount'] for x in summary_source)
+    total_deals_all = sum(x['deals_count'] for x in summary_source)
+
     if mode == 'manual':
-        total_marked = sum(1 for x in abc_list if x['manual_abc'] in ('A', 'B', 'C'))
+        total_marked = sum(1 for x in summary_source if x['manual_abc'] in ('A', 'B', 'C'))
         summary_defs = [
             ('A', 'Потенціал A (VIP / Стратегічні)'),
             ('B', 'Потенціал B (Середній / Ріст)'),
@@ -2256,7 +2641,7 @@ def export_abc_excel():
         ]
         summary_rows = []
         for grp, label in summary_defs:
-            grp_items = [x for x in abc_list if x['manual_abc'] == grp]
+            grp_items = [x for x in summary_source if x['manual_abc'] == grp]
             grp_sum = round(sum(x['amount'] for x in grp_items), 2)
             grp_deals = sum(x['deals_count'] for x in grp_items)
             summary_rows.append({
@@ -2265,10 +2650,10 @@ def export_abc_excel():
                 '% від розмічених': round((len(grp_items) / total_marked * 100), 1) if (total_marked and grp != '') else 0.0,
                 'Угод': grp_deals,
                 'Сума (EUR)': grp_sum,
-                'Частка виручки (%)': round((grp_sum / grand_total * 100), 1) if grand_total else 0.0
+                'Частка виручки (%)': round((grp_sum / filtered_grand_total * 100), 1) if filtered_grand_total else 0.0
             })
     else:
-        total_ranked = sum(1 for x in abc_list if x['category'] != 'none')
+        total_ranked = sum(1 for x in summary_source if x['category'] != 'none')
         summary_defs = [
             ('A', f'Група A (до {th_a:.0f}%)'),
             ('B', f'Група B ({th_a:.0f}–{th_b:.0f}%)'),
@@ -2277,7 +2662,7 @@ def export_abc_excel():
         ]
         summary_rows = []
         for grp, label in summary_defs:
-            grp_items = [x for x in abc_list if x['category'] == grp]
+            grp_items = [x for x in summary_source if x['category'] == grp]
             grp_sum = round(sum(x['amount'] for x in grp_items), 2)
             grp_deals = sum(x['deals_count'] for x in grp_items)
             summary_rows.append({
@@ -2287,13 +2672,46 @@ def export_abc_excel():
                 'Угод': grp_deals,
                 '% угод': round((grp_deals / total_deals_all * 100), 1) if total_deals_all else 0.0,
                 'Сума (EUR)': grp_sum,
-                'Частка виручки (%)': round((grp_sum / grand_total * 100), 1) if grand_total else 0.0
+                'Частка виручки (%)': round((grp_sum / filtered_grand_total * 100), 1) if filtered_grand_total else 0.0
             })
 
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
-        pd.DataFrame(rows_detail).to_excel(writer, index=False, sheet_name='ABC-аналіз клієнтів')
-        pd.DataFrame(summary_rows).to_excel(writer, index=False, sheet_name='Зведена статистика')
+        df_detail = pd.DataFrame(rows_detail)
+        if df_detail.empty:
+            df_detail = pd.DataFrame(columns=[
+                '№', 'Назва компанії', 'Канал залучення', 'Статус', 'Країна', 'Тип клієнта',
+                'К-сть угод', 'Джерело угод', 'Сума (EUR)', 'Середній чек (EUR)',
+                'Частка рейтингу (%)', 'Накопичена частка (%)', 'ABC (Авто)', 'ABC (Потенціал)',
+                'Точка росту', 'Рекомендація'
+            ])
+        df_detail.to_excel(writer, index=False, sheet_name='ABC-аналіз клієнтів')
+        df_sum = pd.DataFrame(summary_rows)
+        df_sum.to_excel(writer, index=False, sheet_name='Зведена статистика')
+
+        style_excel_worksheet(
+            writer.sheets['ABC-аналіз клієнтів'],
+            header_fill_hex="1E3A5F",
+            currency_cols={9, 10},
+            pct_cols={11, 12},
+            int_cols={7}
+        )
+        if mode == 'manual':
+            style_excel_worksheet(
+                writer.sheets['Зведена статистика'],
+                header_fill_hex="1E3A5F",
+                currency_cols={5},
+                pct_cols={3, 6},
+                int_cols={2, 4}
+            )
+        else:
+            style_excel_worksheet(
+                writer.sheets['Зведена статистика'],
+                header_fill_hex="1E3A5F",
+                currency_cols={6},
+                pct_cols={3, 5, 7},
+                int_cols={2, 4}
+            )
     output.seek(0)
 
     metric_tags = {'actual': 'Fact', 'planned': 'Plan', 'deals': 'Deals', 'combined': 'Combined'}
