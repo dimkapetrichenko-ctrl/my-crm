@@ -552,6 +552,21 @@
 
 <!-- ВІКНО: УПУЩЕНИЙ ПОПИТ -->
 <div id="window-demand-win" class="crm-window" style="display: none;">
+    {% if request.args.get('ld_imported') is not none %}
+    <div class="alert alert-success alert-dismissible fade show py-2 px-3 mb-2 small shadow-xs" role="alert">
+        ✅ <strong>Імпорт завершено:</strong> додано <strong>{{ request.args.get('ld_imported') }}</strong> записів
+        {% if request.args.get('ld_skipped', '0') != '0' %}(пропущено дублікатів: <strong>{{ request.args.get('ld_skipped') }}</strong>){% endif %}.
+        {% if request.args.get('ld_unmatched') %}
+            <br>⚠️ <strong>Не знайдено в базі клієнтів</strong> (збережено без прив'язки, назву додано в коментар): <em>{{ request.args.get('ld_unmatched') }}</em>
+        {% endif %}
+        <button type="button" class="btn-close py-2" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+    {% elif request.args.get('ld_error') %}
+    <div class="alert alert-danger alert-dismissible fade show py-2 px-3 mb-2 small shadow-xs" role="alert">
+        ❌ <strong>Помилка імпорту:</strong> {{ request.args.get('ld_error') }}
+        <button type="button" class="btn-close py-2" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+    {% endif %}
     <!-- KPI-КАРТКИ УПУЩЕНОГО ПОПИТУ -->
     <div class="row g-2 mb-2">
         <div class="col-md-3">
@@ -591,6 +606,9 @@
                     <div class="d-flex gap-1.5">
                         <button type="button" class="btn btn-sm btn-danger fw-bold flex-fill py-1" data-bs-toggle="modal" data-bs-target="#addLostDemandModal">
                             ➕ Додати
+                        </button>
+                        <button type="button" class="btn btn-sm btn-primary fw-bold flex-fill py-1" data-bs-toggle="modal" data-bs-target="#importLostDemandModal">
+                            <i class="bi bi-upload"></i> Імпорт
                         </button>
                         <button type="button" class="btn btn-sm btn-success fw-bold flex-fill py-1" onclick="exportLostDemandExcel()">
                             <i class="bi bi-file-earmark-excel"></i> Excel
@@ -1728,6 +1746,53 @@
                 <div class="modal-footer bg-light py-2">
                     <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Скасувати</button>
                     <button type="submit" class="btn btn-sm btn-brand fw-bold px-4">💾 Зберегти зміни</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- МОДАЛЬНЕ ВІКНО: ІМПОРТ УПУЩЕНОГО ПОПИТУ З EXCEL -->
+<div class="modal fade" id="importLostDemandModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-primary text-white py-2.5">
+                <h6 class="modal-title fw-bold">📥 Імпорт «Упущеного попиту» з Excel (.xlsx)</h6>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form action="/import_lost_demand_excel" method="POST" enctype="multipart/form-data">
+                <div class="modal-body p-3 bg-light-subtle" style="font-size: 0.85rem;">
+                    <div class="mb-3">
+                        <label class="form-label fw-bold mb-1">Оберіть файл Excel *</label>
+                        <input type="file" name="excel_file" class="form-control form-control-sm" accept=".xlsx,.xls" required>
+                        <div class="form-text small">
+                            Очікувані стовпці: <code>Дата</code>, <code>Артикул</code>, <code>Назва / Бренд</code>, <code>К-сть</code>, <code>Каталог MAYER</code>, <code>Ціна, €</code>, <code>Клієнт</code>.
+                        </div>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label fw-bold mb-1">Статус за замовчуванням (якщо стовпця «Статус» немає у файлі):</label>
+                        <select name="default_status" class="form-select form-select-sm fw-bold">
+                            <option value="lost" selected>🔴 Немає (Відмова)</option>
+                            <option value="waiting">🟡 В очікуванні поставки</option>
+                            <option value="replaced">🟢 Запропоновано аналог</option>
+                        </select>
+                    </div>
+                    <div class="form-check mt-2">
+                        <input class="form-check-input" type="checkbox" name="skip_duplicates" id="ldSkipDuplicates" checked>
+                        <label class="form-check-label small fw-semibold" for="ldSkipDuplicates">
+                            Пропускати повні дублікати (за датою, артикулом, к-стю та клієнтом)
+                        </label>
+                    </div>
+                    <div class="form-check mt-1">
+                        <input class="form-check-input" type="checkbox" name="create_missing_clients" id="ldCreateMissingClients">
+                        <label class="form-check-label small text-muted" for="ldCreateMissingClients">
+                            Створювати нову картку клієнта, якщо його немає в базі (якщо вимкнено — назва запишеться в коментар)
+                        </label>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light py-2">
+                    <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Скасувати</button>
+                    <button type="submit" class="btn btn-sm btn-primary fw-bold px-4">🚀 Імпортувати</button>
                 </div>
             </form>
         </div>
