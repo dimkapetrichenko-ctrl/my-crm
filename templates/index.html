@@ -848,7 +848,7 @@
                 <span class="fw-bold text-dark"><i class="bi bi-pie-chart-fill text-success me-1"></i> Режим ABC-аналізу:</span>
                 <div class="btn-group btn-group-sm shadow-xs" role="group">
                     <button type="button" id="abc-tab-mode-auto" class="btn btn-success fw-bold px-3" onclick="setAbcMode('auto')">
-                        🤖 Авто (Гроші / Парето)
+                        🤖 Авто (Статистика / Парето)
                     </button>
                     <button type="button" id="abc-tab-mode-manual" class="btn btn-outline-primary fw-semibold px-3" onclick="setAbcMode('manual')">
                         ✋ Ручний (Мій потенціал)
@@ -856,13 +856,16 @@
                 </div>
                 <div class="form-check form-switch ms-2 mb-0">
                     <input class="form-check-input" type="checkbox" role="switch" id="abc-only-growth" onchange="renderAbcAnalysis()">
-                    <label class="form-check-label small fw-bold text-danger" for="abc-only-growth" title="Клієнти з ручним потенціалом A/B, але низькими або нульовими оплатами">
+                    <label class="form-check-label small fw-bold text-danger" for="abc-only-growth" title="Клієнти з ручним потенціалом A/B, але низькими або нульовими результатами">
                         🔥 Тільки точки росту
                     </label>
                 </div>
             </div>
             <div class="d-flex align-items-center gap-2">
                 <span id="abc-save-toast" class="badge bg-success-subtle text-success border border-success" style="display: none; font-size: 0.78rem;">✔ Збережено</span>
+                <button type="button" class="btn btn-sm btn-outline-secondary" onclick="resetAbcFilters()" title="Скинути фільтри ABC">
+                    <i class="bi bi-arrow-counterclockwise"></i> Скинути
+                </button>
                 <button type="button" class="btn btn-sm btn-success fw-bold shadow-xs" onclick="exportAbcExcel()">
                     <i class="bi bi-file-earmark-excel"></i> Експорт ABC в Excel
                 </button>
@@ -870,12 +873,14 @@
         </div>
 
         <div class="card-body py-2 px-3 bg-light-subtle">
-            <div class="row g-2 align-items-end" style="font-size: 0.82rem;">
-                <div class="col-md-2">
-                    <label class="form-label mb-0 fw-bold small">Показник сум:</label>
-                    <select id="abc-metric" class="form-select form-select-sm fw-bold" onchange="renderAbcAnalysis()">
-                        <option value="actual" selected>💰 Факт (Оплачено)</option>
-                        <option value="planned">📁 План (Заплановано)</option>
+            <div class="row g-2 align-items-end mb-2" style="font-size: 0.82rem;">
+                <div class="col-md-3">
+                    <label class="form-label mb-0 fw-bold small">Показник рейтингу:</label>
+                    <select id="abc-metric" class="form-select form-select-sm fw-bold" onchange="onAbcMetricChange()">
+                        <option value="actual" selected>💰 Факт (Оплачено, €)</option>
+                        <option value="combined">⚖️ Комбінований (70% € + 30% Угоди)</option>
+                        <option value="deals">🏆 Кількість угод (Частота)</option>
+                        <option value="planned">📁 План (Заплановано, €)</option>
                     </select>
                 </div>
                 <div class="col-md-2">
@@ -888,6 +893,17 @@
                     </select>
                 </div>
                 <div class="col-md-2">
+                    <label class="form-label mb-0 fw-bold small">Канал:</label>
+                    <select id="abc-channel" class="form-select form-select-sm fw-semibold" onchange="renderAbcAnalysis()">
+                        <option value="">Усі канали</option>
+                        <option value="Реклама">📢 Реклама</option>
+                        <option value="Органіка">🌱 Органіка</option>
+                        <option value="Аутріч">🎯 Аутріч</option>
+                        <option value="Наявна база">🔄 Наявна база</option>
+                        <option value="none">⚪ Не вказано</option>
+                    </select>
+                </div>
+                <div class="col-md-2">
                     <label class="form-label mb-0 fw-bold small">Країна:</label>
                     <select id="abc-country" class="form-select form-select-sm" onchange="renderAbcAnalysis()">
                         <option value="">Усі країни</option>
@@ -896,7 +912,7 @@
                         {% endfor %}
                     </select>
                 </div>
-                <div class="col-md-2">
+                <div class="col-md-3">
                     <label class="form-label mb-0 fw-bold small">Тип покупця:</label>
                     <select id="abc-buyer-type" class="form-select form-select-sm" onchange="renderAbcAnalysis()">
                         <option value="">Усі типи</option>
@@ -910,12 +926,15 @@
                         <option value="не вказано">не вказано</option>
                     </select>
                 </div>
-                <div class="col-md-1">
+            </div>
+
+            <div class="row g-2 align-items-end pt-1 border-top" style="font-size: 0.82rem;">
+                <div class="col-md-2">
                     <label class="form-label mb-0 fw-bold small">Статус:</label>
                     <select id="abc-status" class="form-select form-select-sm" onchange="renderAbcAnalysis()">
-                        <option value="active" selected>Активні</option>
-                        <option value="all">Усі</option>
-                        <option value="archived">Архів</option>
+                        <option value="active" selected>🟢 Активні</option>
+                        <option value="all">📁 Усі</option>
+                        <option value="archived">⛔ Архів</option>
                     </select>
                 </div>
                 <div class="col-md-2" id="abc-thresholds-box">
@@ -926,8 +945,22 @@
                         <input type="number" id="abc-th-b" class="form-control text-center fw-bold" value="95" min="60" max="99" onchange="renderAbcAnalysis()" title="Межа групи B (%)">
                     </div>
                 </div>
-                <div class="col-md-1 d-flex flex-column justify-content-end">
-                    <div class="form-check mb-1">
+                <div class="col-md-2">
+                    <label class="form-label mb-0 fw-bold small">Група ABC:</label>
+                    <select id="abc-group-filter" class="form-select form-select-sm fw-semibold" onchange="renderAbcAnalysis()">
+                        <option value="">Усі групи</option>
+                        <option value="A">🅰️ Тільки A</option>
+                        <option value="B">🅱️ Тільки B</option>
+                        <option value="C">🅲 Тільки C</option>
+                        <option value="none">⚪ Без групи / 0</option>
+                    </select>
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label mb-0 fw-bold small">Пошук компанії / країни:</label>
+                    <input type="text" id="abc-search" class="form-control form-control-sm" placeholder="🔍 Введіть назву компанії або країну..." onkeyup="renderAbcAnalysis()">
+                </div>
+                <div class="col-md-2 d-flex align-items-center justify-content-md-end pb-1">
+                    <div class="form-check mb-0">
                         <input class="form-check-input" type="checkbox" id="abc-include-zero" onchange="renderAbcAnalysis()">
                         <label class="form-check-label small fw-semibold" for="abc-include-zero" id="abc-include-zero-label">Показати 0 €</label>
                     </div>
@@ -946,7 +979,7 @@
                         <small class="text-muted fw-bold" id="abc-a-clients">0 клієнтів (0%)</small>
                     </div>
                     <h5 class="mb-0 mt-1 fw-bold text-success" id="abc-a-sum">0.00 €</h5>
-                    <small class="text-muted" id="abc-a-share">0% виручки · Пріоритетний супровід</small>
+                    <small class="text-muted" id="abc-a-share">0% виручки · 0 угод</small>
                 </div>
             </div>
         </div>
@@ -958,7 +991,7 @@
                         <small class="text-muted fw-bold" id="abc-b-clients">0 клієнтів (0%)</small>
                     </div>
                     <h5 class="mb-0 mt-1 fw-bold text-dark" id="abc-b-sum">0.00 €</h5>
-                    <small class="text-muted" id="abc-b-share">0% виручки · Допродажі та розвиток</small>
+                    <small class="text-muted" id="abc-b-share">0% виручки · 0 угод</small>
                 </div>
             </div>
         </div>
@@ -970,7 +1003,7 @@
                         <small class="text-muted fw-bold" id="abc-c-clients">0 клієнтів (0%)</small>
                     </div>
                     <h5 class="mb-0 mt-1 fw-bold text-secondary" id="abc-c-sum">0.00 €</h5>
-                    <small class="text-muted" id="abc-c-share">0% виручки · Стандартні умови</small>
+                    <small class="text-muted" id="abc-c-share">0% виручки · 0 угод</small>
                 </div>
             </div>
         </div>
@@ -982,7 +1015,7 @@
                         <small class="text-muted fw-bold" id="abc-zero-clients">0 клієнтів</small>
                     </div>
                     <h5 class="mb-0 mt-1 fw-bold text-primary" id="abc-grand-total">0.00 €</h5>
-                    <small class="text-muted" id="abc-growth-counter">Загальна сума · Точок росту: 0</small>
+                    <small class="text-muted" id="abc-growth-counter">Усього угод: 0 · 🔥 Точок росту: 0</small>
                 </div>
             </div>
         </div>
@@ -1004,36 +1037,30 @@
         </div>
     </div>
 
-    <!-- ПОШУК ТА ТАБЛИЦЯ ABC-АНАЛІЗУ -->
+    <!-- ТАБЛИЦЯ ABC-АНАЛІЗУ -->
     <div class="card shadow-sm border-0">
         <div class="card-header bg-white py-1.5 px-3 d-flex justify-content-between align-items-center flex-wrap gap-2 border-bottom">
-            <div class="d-flex align-items-center gap-2">
-                <input type="text" id="abc-search" class="form-control form-control-sm" style="width: 240px;" placeholder="🔍 Швидкий пошук компанії..." onkeyup="renderAbcAnalysis()">
-                <select id="abc-group-filter" class="form-select form-select-sm fw-semibold" style="width: auto;" onchange="renderAbcAnalysis()">
-                    <option value="">Усі групи</option>
-                    <option value="A">🅰️ Тільки A</option>
-                    <option value="B">🅱️ Тільки B</option>
-                    <option value="C">🅲 Тільки C</option>
-                    <option value="none">⚪ Без групи / 0 €</option>
-                </select>
-            </div>
-            <small class="text-muted">Клікніть <strong>[A] [B] [C]</strong> у рядку, щоб миттєво задати ручний потенціал клієнта</small>
+            <small class="text-muted">
+                💡 У колонці <strong>«Угод»</strong> натисніть <strong>+ / −</strong> або клікніть число для ручного введення (зірочка <strong class="text-primary">*</strong> — задано вручну). Щоб кількість угод напряму змінювала ABC-рейтинг, оберіть <strong>«Комбінований»</strong> або <strong>«Кількість угод»</strong>.
+            </small>
+            <small class="text-muted"><strong>[A] [B] [C]</strong> — миттєва оцінка потенціалу</small>
         </div>
         <div class="table-responsive" style="max-height: 58vh; overflow-y: auto;">
-            <table class="table table-sm table-hover align-middle mb-0" style="font-size: 0.84rem;">
+            <table class="table table-sm table-hover align-middle mb-0" style="font-size: 0.83rem;">
                 <thead class="table-dark position-sticky top-0" style="z-index: 5;">
                     <tr>
                         <th style="width: 4%;" class="text-center">#</th>
-                        <th style="width: 21%;">Компанія</th>
-                        <th style="width: 9%;">Країна</th>
-                        <th style="width: 12%;">Тип клієнта</th>
-                        <th style="width: 5%;" class="text-center">Угод</th>
-                        <th style="width: 10%;" class="text-end">Сума, €</th>
-                        <th style="width: 7%;" class="text-end">Частка %</th>
-                        <th style="width: 9%;" class="text-center">Накопичено %</th>
-                        <th style="width: 7%;" class="text-center">🤖 Авто</th>
-                        <th style="width: 11%;" class="text-center">✋ Потенціал</th>
-                        <th style="width: 5%;" class="text-center">Дія</th>
+                        <th style="width: 19%;">Компанія</th>
+                        <th style="width: 9%;" class="text-center">Канал</th>
+                        <th style="width: 8%;">Країна</th>
+                        <th style="width: 10%;">Тип клієнта</th>
+                        <th style="width: 9%;" class="text-center">Угод</th>
+                        <th style="width: 9%;" class="text-end">Сума, €</th>
+                        <th style="width: 6%;" class="text-end" id="abc-th-share">Частка %</th>
+                        <th style="width: 8%;" class="text-center">Накопичено %</th>
+                        <th style="width: 5%;" class="text-center">🤖 Авто</th>
+                        <th style="width: 9%;" class="text-center">✋ Потенціал</th>
+                        <th style="width: 4%;" class="text-center">Дія</th>
                     </tr>
                 </thead>
                 <tbody id="abc-table-body"></tbody>
@@ -2010,6 +2037,45 @@ function isGrowthOpportunity(manualCat, autoCat) {
     return (manualCat === 'A' && (autoCat === 'C' || autoCat === 'none')) || (manualCat === 'B' && autoCat === 'none');
 }
 
+function renderChannelBadgeHtml(channel) {
+    if (channel === 'Реклама') return '<span class="badge bg-danger-subtle text-danger border border-danger-subtle w-100 py-1 fw-bold" title="Реклама (Платний трафік)">📢 Реклама</span>';
+    if (channel === 'Органіка') return '<span class="badge bg-success-subtle text-success border border-success-subtle w-100 py-1 fw-bold" title="Органіка (Вхідний потік)">🌱 Органіка</span>';
+    if (channel === 'Аутріч') return '<span class="badge bg-primary-subtle text-primary border border-primary-subtle w-100 py-1 fw-bold" title="Активний пошук (Аутріч)">🎯 Аутріч</span>';
+    if (channel === 'Наявна база') return '<span class="badge bg-warning-subtle text-dark border border-warning w-100 py-1 fw-bold" title="Повторні продажі (Наявна база)">🔄 Наявна база</span>';
+    return '<span class="badge bg-light text-muted border w-100 py-0.5" style="font-size: 0.72rem;">⚪ —</span>';
+}
+
+function showAbcSaveToast(message) {
+    const toast = document.getElementById('abc-save-toast');
+    if (!toast) return;
+    toast.innerText = message;
+    toast.style.display = 'inline-block';
+    clearTimeout(window._abcToastTimer);
+    window._abcToastTimer = setTimeout(() => { toast.style.display = 'none'; }, 2000);
+}
+
+function onAbcMetricChange() {
+    const metricEl = document.getElementById('abc-metric');
+    if (metricEl) {
+        localStorage.setItem('crm_abc_metric', metricEl.value);
+    }
+    renderAbcAnalysis();
+}
+
+function resetAbcFilters() {
+    if (document.getElementById('abc-month')) document.getElementById('abc-month').value = '';
+    if (document.getElementById('abc-channel')) document.getElementById('abc-channel').value = '';
+    if (document.getElementById('abc-country')) document.getElementById('abc-country').value = '';
+    if (document.getElementById('abc-buyer-type')) document.getElementById('abc-buyer-type').value = '';
+    if (document.getElementById('abc-status')) document.getElementById('abc-status').value = 'active';
+    if (document.getElementById('abc-group-filter')) document.getElementById('abc-group-filter').value = '';
+    if (document.getElementById('abc-search')) document.getElementById('abc-search').value = '';
+    if (document.getElementById('abc-only-growth')) document.getElementById('abc-only-growth').checked = false;
+    if (document.getElementById('abc-th-a')) document.getElementById('abc-th-a').value = '80';
+    if (document.getElementById('abc-th-b')) document.getElementById('abc-th-b').value = '95';
+    renderAbcAnalysis();
+}
+
 function updateClientListAbcDisplay() {
     const autoListBtn = document.getElementById('list-abc-mode-auto');
     const manualListBtn = document.getElementById('list-abc-mode-manual');
@@ -2106,14 +2172,7 @@ function setClientManualAbc(clientId, category) {
             if (clientObj) clientObj.manual_abc = data.manual_abc || '';
             syncManualAbcToClientListRow(clientId, data.manual_abc || '');
             renderAbcAnalysis();
-
-            const toast = document.getElementById('abc-save-toast');
-            if (toast) {
-                toast.innerText = data.manual_abc ? `✔ Призначено: ${data.manual_abc}` : '✔ Оцінку очищено';
-                toast.style.display = 'inline-block';
-                clearTimeout(window._abcToastTimer);
-                window._abcToastTimer = setTimeout(() => { toast.style.display = 'none'; }, 1800);
-            }
+            showAbcSaveToast(data.manual_abc ? `✔ Потенціал: ${data.manual_abc}` : '✔ Потенціал очищено');
         } else {
             alert(data.message || 'Не вдалося зберегти категорію.');
         }
@@ -2121,9 +2180,59 @@ function setClientManualAbc(clientId, category) {
     .catch(() => alert('Помилка з\'єднання при збереженні ABC-категорії.'));
 }
 
+function saveClientManualDeals(clientId, newVal) {
+    fetch(`/set_manual_deals/${clientId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ manual_deals_count: newVal })
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            const clientObj = abcClientsBase.find(c => Number(c.id) === Number(clientId));
+            if (clientObj) clientObj.manual_deals_count = data.manual_deals_count;
+            renderAbcAnalysis();
+            showAbcSaveToast(
+                data.manual_deals_count === null
+                    ? '✔ Угод: повернуто до авто'
+                    : `✔ Угод збережено: ${data.manual_deals_count}`
+            );
+        } else {
+            alert(data.message || 'Не вдалося зберегти кількість угод.');
+        }
+    })
+    .catch(() => alert('Помилка з\'єднання при збереженні кількості угод.'));
+}
+
+function adjustClientDeals(clientId, targetVal) {
+    const safeVal = Math.max(0, parseInt(targetVal, 10) || 0);
+    saveClientManualDeals(clientId, safeVal);
+}
+
+function promptClientDeals(clientId, currentVal, autoVal) {
+    const input = prompt(
+        `Введіть точну кількість угод клієнта (автоматично з оплат: ${autoVal}).
+Залиште поле порожнім, щоб повернути авто-підрахунок:`,
+        String(currentVal)
+    );
+    if (input === null) return;
+    const trimmed = input.trim();
+    if (trimmed === '') {
+        saveClientManualDeals(clientId, null);
+        return;
+    }
+    const parsed = parseInt(trimmed, 10);
+    if (isNaN(parsed) || parsed < 0) {
+        alert('Будь ласка, введіть ціле невід\'ємне число (0 або більше).');
+        return;
+    }
+    saveClientManualDeals(clientId, parsed);
+}
+
 function renderAbcAnalysis() {
     const metric = document.getElementById('abc-metric')?.value || 'actual';
     const monthFilter = document.getElementById('abc-month')?.value || '';
+    const channelFilter = (document.getElementById('abc-channel')?.value || '').toLowerCase().trim();
     const countryFilter = (document.getElementById('abc-country')?.value || '').toLowerCase().trim();
     const buyerTypeFilter = (document.getElementById('abc-buyer-type')?.value || '').toLowerCase().trim();
     const statusFilter = document.getElementById('abc-status')?.value || 'active';
@@ -2138,13 +2247,15 @@ function renderAbcAnalysis() {
     if (isNaN(thB) || thB <= thA) thB = Math.min(99, thA + 15);
 
     const salesByClient = {};
-    const dealsByClient = {};
+    const autoDealsByClient = {};
+    const usePlannedAmount = (metric === 'planned');
+
     abcSalesData.forEach(s => {
         if (monthFilter && s.month_name !== monthFilter) return;
-        const val = metric === 'actual' ? (parseFloat(s.actual_amount) || 0) : (parseFloat(s.planned_amount) || 0);
+        const val = usePlannedAmount ? (parseFloat(s.planned_amount) || 0) : (parseFloat(s.actual_amount) || 0);
         if (val > 0) {
             salesByClient[s.client_id] = (salesByClient[s.client_id] || 0) + val;
-            dealsByClient[s.client_id] = (dealsByClient[s.client_id] || 0) + 1;
+            autoDealsByClient[s.client_id] = (autoDealsByClient[s.client_id] || 0) + 1;
         }
     });
 
@@ -2154,31 +2265,81 @@ function renderAbcAnalysis() {
             if (statusFilter === 'archived' && c.is_active !== false) return false;
             if (countryFilter && (c.country || '').toLowerCase().trim() !== countryFilter) return false;
             if (buyerTypeFilter && (c.buyer_type || 'не вказано').toLowerCase().trim() !== buyerTypeFilter) return false;
+            if (channelFilter) {
+                const cChan = (c.acquisition_channel || '').toLowerCase().trim();
+                if (channelFilter === 'none') {
+                    if (cChan !== '') return false;
+                } else {
+                    if (cChan !== channelFilter) return false;
+                }
+            }
             return true;
         })
-        .map(c => ({
-            ...c,
-            manual_abc: (c.manual_abc || '').toUpperCase(),
-            amount: Math.round((salesByClient[c.id] || 0) * 100) / 100,
-            deals_count: dealsByClient[c.id] || 0
-        }));
+        .map(c => {
+            const autoDeals = autoDealsByClient[c.id] || 0;
+            const hasManualDeals = !monthFilter && c.manual_deals_count !== null && c.manual_deals_count !== undefined && c.manual_deals_count !== '';
+            const dealsCount = hasManualDeals ? Math.max(0, parseInt(c.manual_deals_count, 10) || 0) : autoDeals;
+            const amt = Math.round((salesByClient[c.id] || 0) * 100) / 100;
+            return {
+                ...c,
+                manual_abc: (c.manual_abc || '').toUpperCase(),
+                amount: amt,
+                auto_deals_count: autoDeals,
+                deals_count: dealsCount,
+                is_manual_deals: hasManualDeals,
+                avg_check: (dealsCount > 0 && amt > 0) ? (amt / dealsCount) : 0
+            };
+        });
 
-    // Завжди рахуємо Авто Парето для коректного порівняння та пошуку точок росту
-    items.sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name));
     const grandTotal = items.reduce((acc, x) => acc + (x.amount > 0 ? x.amount : 0), 0);
+    const totalDealsAll = items.reduce((acc, x) => acc + (x.deals_count > 0 ? x.deals_count : 0), 0);
 
-    let cumSum = 0;
+    // Розрахунок рейтингового балу (% внеску) залежно від обраної метрики
+    items.forEach(item => {
+        const revShare = (grandTotal > 0 && item.amount > 0) ? (item.amount / grandTotal) * 100 : 0;
+        const dealsShare = (totalDealsAll > 0 && item.deals_count > 0) ? (item.deals_count / totalDealsAll) * 100 : 0;
+
+        if (metric === 'deals') {
+            item.score_pct = dealsShare;
+            item.has_metric_value = item.deals_count > 0 && totalDealsAll > 0;
+        } else if (metric === 'combined') {
+            if (grandTotal > 0 && totalDealsAll > 0) {
+                item.score_pct = 0.70 * revShare + 0.30 * dealsShare;
+            } else if (grandTotal > 0) {
+                item.score_pct = revShare;
+            } else if (totalDealsAll > 0) {
+                item.score_pct = dealsShare;
+            } else {
+                item.score_pct = 0;
+            }
+            item.has_metric_value = item.score_pct > 0;
+        } else {
+            item.score_pct = revShare;
+            item.has_metric_value = item.amount > 0 && grandTotal > 0;
+        }
+    });
+
+    if (metric === 'deals') {
+        items.sort((a, b) => b.deals_count - a.deals_count || b.amount - a.amount || a.name.localeCompare(b.name));
+    } else if (metric === 'combined') {
+        items.sort((a, b) => b.score_pct - a.score_pct || b.amount - a.amount || b.deals_count - a.deals_count || a.name.localeCompare(b.name));
+    } else {
+        items.sort((a, b) => b.amount - a.amount || b.deals_count - a.deals_count || a.name.localeCompare(b.name));
+    }
+
+    let cumPctAcc = 0;
     let prevCumPct = 0;
     let rank = 0;
     let growthCount = 0;
+    const anyRanked = items.some(x => x.has_metric_value);
 
     items.forEach(item => {
-        if (item.amount > 0 && grandTotal > 0) {
+        if (item.has_metric_value) {
             rank++;
             item.rank = rank;
-            item.share_pct = (item.amount / grandTotal) * 100;
-            cumSum += item.amount;
-            item.cum_pct = (cumSum / grandTotal) * 100;
+            item.share_pct = item.score_pct;
+            cumPctAcc = Math.min(100, cumPctAcc + item.share_pct);
+            item.cum_pct = cumPctAcc;
             if (prevCumPct < thA) item.auto_cat = 'A';
             else if (prevCumPct < thB) item.auto_cat = 'B';
             else item.auto_cat = 'C';
@@ -2186,7 +2347,7 @@ function renderAbcAnalysis() {
         } else {
             item.rank = null;
             item.share_pct = 0;
-            item.cum_pct = grandTotal > 0 ? 100 : 0;
+            item.cum_pct = anyRanked ? 100 : 0;
             item.auto_cat = 'none';
         }
         item.is_growth = isGrowthOpportunity(item.manual_abc, item.auto_cat);
@@ -2194,19 +2355,33 @@ function renderAbcAnalysis() {
     });
 
     // Статистика за активним режимом (Авто або Ручний)
-    const stats = { A: { count: 0, sum: 0 }, B: { count: 0, sum: 0 }, C: { count: 0, sum: 0 }, none: { count: 0, sum: 0 } };
+    const stats = {
+        A: { count: 0, sum: 0, deals: 0, score: 0 },
+        B: { count: 0, sum: 0, deals: 0, score: 0 },
+        C: { count: 0, sum: 0, deals: 0, score: 0 },
+        none: { count: 0, sum: 0, deals: 0, score: 0 }
+    };
     items.forEach(item => {
         const key = currentAbcMode === 'manual'
             ? (['A', 'B', 'C'].includes(item.manual_abc) ? item.manual_abc : 'none')
             : item.auto_cat;
         stats[key].count++;
         stats[key].sum += item.amount;
+        stats[key].deals += item.deals_count;
+        stats[key].score += item.share_pct;
     });
 
     const totalCategorized = stats.A.count + stats.B.count + stats.C.count;
     const totalClientsAll = items.length;
     const fmt = v => v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const pct = (part, whole) => whole > 0 ? ((part / whole) * 100).toFixed(1) : '0.0';
+
+    const thShareEl = document.getElementById('abc-th-share');
+    if (thShareEl) {
+        if (metric === 'deals') thShareEl.innerText = 'Угоди %';
+        else if (metric === 'combined') thShareEl.innerText = 'Рейтинг %';
+        else thShareEl.innerText = 'Частка %';
+    }
 
     if (currentAbcMode === 'manual') {
         document.getElementById('abc-card-a-title').innerText = '✋ Потенціал A (VIP)';
@@ -2218,25 +2393,31 @@ function renderAbcAnalysis() {
         document.getElementById('abc-card-a-title').innerText = '🤖 Група A (VIP)';
         document.getElementById('abc-card-b-title').innerText = '🤖 Група B (Ріст)';
         document.getElementById('abc-card-c-title').innerText = '🤖 Група C (База)';
-        document.getElementById('abc-card-zero-title').innerText = '⚪ Без оплат';
-        document.getElementById('abc-bar-title').innerText = '📊 Розподіл виручки за сегментами ABC (Авто Парето)';
+        document.getElementById('abc-card-zero-title').innerText = metric === 'deals' ? '⚪ 0 угод' : '⚪ Поза рейтингом';
+        const barLabels = {
+            actual: '📊 Розподіл виручки за сегментами ABC (Факт €)',
+            planned: '📊 Розподіл планових сум за сегментами ABC (План €)',
+            deals: '📊 Розподіл кількості угод за сегментами ABC (Частота)',
+            combined: '📊 Комбінований розподіл рейтингу ABC (70% Сума + 30% Угоди)'
+        };
+        document.getElementById('abc-bar-title').innerText = barLabels[metric] || barLabels.actual;
     }
 
     document.getElementById('abc-a-clients').innerText = `${stats.A.count} кл. (${pct(stats.A.count, totalCategorized)}%)`;
     document.getElementById('abc-a-sum').innerText = `${fmt(stats.A.sum)} €`;
-    document.getElementById('abc-a-share').innerText = `${pct(stats.A.sum, grandTotal)}% виручки · Пріоритетний супровід`;
+    document.getElementById('abc-a-share').innerText = `${pct(stats.A.sum, grandTotal)}% € · ${stats.A.deals} угод (${pct(stats.A.deals, totalDealsAll)}%)`;
 
     document.getElementById('abc-b-clients').innerText = `${stats.B.count} кл. (${pct(stats.B.count, totalCategorized)}%)`;
     document.getElementById('abc-b-sum').innerText = `${fmt(stats.B.sum)} €`;
-    document.getElementById('abc-b-share').innerText = `${pct(stats.B.sum, grandTotal)}% виручки · Потенціал росту`;
+    document.getElementById('abc-b-share').innerText = `${pct(stats.B.sum, grandTotal)}% € · ${stats.B.deals} угод (${pct(stats.B.deals, totalDealsAll)}%)`;
 
     document.getElementById('abc-c-clients').innerText = `${stats.C.count} кл. (${pct(stats.C.count, totalCategorized)}%)`;
     document.getElementById('abc-c-sum').innerText = `${fmt(stats.C.sum)} €`;
-    document.getElementById('abc-c-share').innerText = `${pct(stats.C.sum, grandTotal)}% виручки · Стандартні умови`;
+    document.getElementById('abc-c-share').innerText = `${pct(stats.C.sum, grandTotal)}% € · ${stats.C.deals} угод (${pct(stats.C.deals, totalDealsAll)}%)`;
 
     document.getElementById('abc-zero-clients').innerText = `${stats.none.count} клієнтів`;
     document.getElementById('abc-grand-total').innerText = `${fmt(grandTotal)} €`;
-    document.getElementById('abc-growth-counter').innerText = `Загалом · 🔥 Точок росту: ${growthCount}`;
+    document.getElementById('abc-growth-counter').innerText = `Усього угод: ${totalDealsAll} · 🔥 Точок росту: ${growthCount}`;
 
     const barA = document.getElementById('abc-bar-a');
     const barB = document.getElementById('abc-bar-b');
@@ -2252,23 +2433,22 @@ function renderAbcAnalysis() {
         barB.style.width = `${pB}%`; barB.innerText = pB >= 7 ? `B: ${stats.B.count} (${pB}%)` : '';
         barC.style.width = `${pC}%`; barC.innerText = pC >= 7 ? `C: ${stats.C.count} (${pC}%)` : '';
         barNone.style.width = `${pN}%`; barNone.innerText = pN >= 10 ? `Без оцінки: ${stats.none.count}` : '';
-        document.getElementById('abc-pareto-summary').innerText = `Розмічено: ${totalCategorized} із ${totalClientsAll} клієнтів | Сума: ${fmt(grandTotal)} €`;
+        document.getElementById('abc-pareto-summary').innerText = `Розмічено: ${totalCategorized}/${totalClientsAll} | Угод: ${totalDealsAll} | Сума: ${fmt(grandTotal)} €`;
     } else {
-        const shareA = parseFloat(pct(stats.A.sum, grandTotal));
-        const shareB = parseFloat(pct(stats.B.sum, grandTotal));
-        const shareC = parseFloat(pct(stats.C.sum, grandTotal));
+        const shareA = parseFloat(stats.A.score.toFixed(1));
+        const shareB = parseFloat(stats.B.score.toFixed(1));
+        const shareC = parseFloat(stats.C.score.toFixed(1));
         barA.style.width = `${shareA}%`; barA.innerText = shareA >= 8 ? `A: ${shareA}%` : '';
         barB.style.width = `${shareB}%`; barB.innerText = shareB >= 8 ? `B: ${shareB}%` : '';
         barC.style.width = `${shareC}%`; barC.innerText = shareC >= 8 ? `C: ${shareC}%` : '';
         barNone.style.width = '0%'; barNone.innerText = '';
-        document.getElementById('abc-pareto-summary').innerText = `Клієнтів з оплатами: ${totalCategorized} | Разом: ${fmt(grandTotal)} €`;
+        document.getElementById('abc-pareto-summary').innerText = `У рейтингу: ${totalCategorized} кл. | Усього угод: ${totalDealsAll} | Сума: ${fmt(grandTotal)} €`;
     }
 
-    // Сортування таблиці в ручному режимі: спочатку A -> B -> C -> Не розмічено, всередині за сумою
     let displayItems = [...items];
     if (currentAbcMode === 'manual') {
         const ord = { A: 0, B: 1, C: 2, '': 3 };
-        displayItems.sort((a, b) => (ord[a.manual_abc] ?? 3) - (ord[b.manual_abc] ?? 3) || b.amount - a.amount || a.name.localeCompare(b.name));
+        displayItems.sort((a, b) => (ord[a.manual_abc] ?? 3) - (ord[b.manual_abc] ?? 3) || b.amount - a.amount || b.deals_count - a.deals_count || a.name.localeCompare(b.name));
     }
 
     displayItems = displayItems.filter(item => {
@@ -2279,19 +2459,19 @@ function renderAbcAnalysis() {
         if (onlyGrowth && !item.is_growth) return false;
         if (groupFilter && activeKey !== groupFilter) return false;
         if (!includeZero && !groupFilter && !onlyGrowth && activeKey === 'none') return false;
-        if (searchVal && !item.name.toLowerCase().includes(searchVal) && !(item.country || '').toLowerCase().includes(searchVal)) return false;
+        if (searchVal && !item.name.toLowerCase().includes(searchVal) && !(item.country || '').toLowerCase().includes(searchVal) && !(item.acquisition_channel || '').toLowerCase().includes(searchVal)) return false;
         return true;
     });
 
     const tbody = document.getElementById('abc-table-body');
     if (displayItems.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="11" class="text-center text-muted py-4">За вибраними параметрами клієнтів не знайдено. Увімкніть «Показати 0 € / Усі», щоб побачити всю базу та розставити оцінки.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="12" class="text-center text-muted py-4">За вибраними параметрами клієнтів не знайдено. Увімкніть «Показати 0 € / Усі», щоб побачити всю базу та розставити оцінки або угоди.</td></tr>`;
         return;
     }
 
     let html = '';
     displayItems.forEach((item, idx) => {
-        let autoBadge = '<span class="badge bg-light text-muted border">0 €</span>';
+        let autoBadge = '<span class="badge bg-light text-muted border">—</span>';
         if (item.auto_cat === 'A') autoBadge = '<span class="badge bg-success px-2">A</span>';
         else if (item.auto_cat === 'B') autoBadge = '<span class="badge bg-warning text-dark px-2">B</span>';
         else if (item.auto_cat === 'C') autoBadge = '<span class="badge bg-secondary px-2">C</span>';
@@ -2310,16 +2490,33 @@ function renderAbcAnalysis() {
         const btnB = item.manual_abc === 'B' ? 'btn-warning text-dark fw-bold' : 'btn-outline-warning text-dark';
         const btnC = item.manual_abc === 'C' ? 'btn-secondary fw-bold' : 'btn-outline-secondary';
 
+        const avgCheckTitle = item.avg_check > 0 ? `Середній чек: ${fmt(item.avg_check)} €` : '';
+        let dealsCellHtml = '';
+        if (monthFilter) {
+            dealsCellHtml = `<span class="fw-bold" title="Угоди за обраний місяць (${escapeHtmlAbc(monthFilter)}). Для ручного редагування загальної кількості оберіть «Усі місяці»">${item.deals_count}</span>`;
+        } else {
+            const dealTitle = item.is_manual_deals
+                ? `Задано вручну (авто з оплат: ${item.auto_deals_count}). Клікніть число для введення або скидання`
+                : `Авто-підрахунок з оплат. Клікніть число або +/- для ручного коригування`;
+            dealsCellHtml = `
+                <div class="d-inline-flex align-items-center justify-content-center gap-1">
+                    <button type="button" class="btn btn-xs btn-outline-secondary py-0 px-1 lh-1" style="font-size: 0.72rem;" onclick="adjustClientDeals(${item.id}, ${item.deals_count - 1})" title="Зменшити кількість угод">−</button>
+                    <span class="fw-bold ${item.is_manual_deals ? 'text-primary' : 'text-dark'}" style="min-width: 22px; cursor: pointer; border-bottom: 1px dashed #94a3b8;" onclick="promptClientDeals(${item.id}, ${item.deals_count}, ${item.auto_deals_count})" title="${dealTitle}">${item.deals_count}${item.is_manual_deals ? '<sup class="text-primary">*</sup>' : ''}</span>
+                    <button type="button" class="btn btn-xs btn-outline-success py-0 px-1 lh-1" style="font-size: 0.72rem;" onclick="adjustClientDeals(${item.id}, ${item.deals_count + 1})" title="Додати угоду">+</button>
+                </div>`;
+        }
+
         html += `
             <tr class="${rowCls}">
                 <td class="text-center font-monospace text-muted">${currentAbcMode === 'manual' ? (idx + 1) : (item.rank || '—')}</td>
                 <td>
                     <a href="/client/${item.id}" class="fw-bold text-decoration-none text-dark">🏢 ${escapeHtmlAbc(item.name)}</a>${archiveMark}${growthMark}
                 </td>
+                <td class="text-center">${renderChannelBadgeHtml(item.acquisition_channel)}</td>
                 <td><span class="badge badge-soft-secondary">📍 ${escapeHtmlAbc(item.country)}</span></td>
-                <td><span class="badge badge-soft-primary">${escapeHtmlAbc(item.buyer_type)}</span></td>
-                <td class="text-center fw-bold">${item.deals_count}</td>
-                <td class="text-end fw-bold ${item.amount > 0 ? 'text-success' : 'text-muted'}">${fmt(item.amount)} €</td>
+                <td><span class="badge badge-soft-primary text-truncate d-inline-block" style="max-width: 110px;">${escapeHtmlAbc(item.buyer_type)}</span></td>
+                <td class="text-center">${dealsCellHtml}</td>
+                <td class="text-end fw-bold ${item.amount > 0 ? 'text-success' : 'text-muted'}" title="${avgCheckTitle}">${fmt(item.amount)} €</td>
                 <td class="text-end font-monospace">${item.share_pct.toFixed(1)}%</td>
                 <td class="text-center">
                     <div class="small font-monospace fw-bold">${item.cum_pct.toFixed(1)}%</div>
@@ -2347,6 +2544,7 @@ function exportAbcExcel() {
         mode: currentAbcMode,
         metric: document.getElementById('abc-metric')?.value || 'actual',
         month: document.getElementById('abc-month')?.value || '',
+        channel: document.getElementById('abc-channel')?.value || '',
         country: document.getElementById('abc-country')?.value || '',
         buyer_type: document.getElementById('abc-buyer-type')?.value || '',
         status: document.getElementById('abc-status')?.value || 'active',
@@ -2362,6 +2560,11 @@ window.onload = function() {
     const zeroCb = document.getElementById('abc-include-zero');
     if (zeroCb) {
         zeroCb.addEventListener('change', function() { this.dataset.userTouched = '1'; });
+    }
+    const savedAbcMetric = localStorage.getItem('crm_abc_metric');
+    const metricEl = document.getElementById('abc-metric');
+    if (metricEl && savedAbcMetric && ['actual', 'planned', 'deals', 'combined'].includes(savedAbcMetric)) {
+        metricEl.value = savedAbcMetric;
     }
     setAbcMode(currentAbcMode);
     updateTasksDesktopBadges();
