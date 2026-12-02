@@ -5,8 +5,8 @@
     <div class="col-md-12 d-flex justify-content-between align-items-center flex-wrap gap-2">
         <div class="d-flex align-items-center gap-2">
             <a href="{{ url_for('index') }}" class="btn btn-sm btn-secondary">◀ Назад до списку</a>
-            <span class="badge bg-success-subtle text-success border border-success px-3 py-1.5 font-monospace fw-bold" style="font-size: 0.85rem;">
-                🏆 Угод: <strong>{{ deal_count or 0 }}</strong> | Оплачено: <strong>{{ "{:,.2f}".format(deal_total_sum or 0) }} €</strong>
+            <span class="badge bg-success-subtle text-success border border-success px-3 py-1.5 font-monospace fw-bold" style="font-size: 0.85rem;" title="{% if is_manual_deals %}Кількість угод скоригована вручну (авто з оплат: {{ auto_deal_count }}){% else %}Автоматичний підрахунок із оплат{% endif %}">
+                🏆 Угод: <strong>{{ deal_count or 0 }}{% if is_manual_deals %}*{% endif %}</strong> | Оплачено: <strong>{{ "{:,.2f}".format(deal_total_sum or 0) }} €</strong>
             </span>
             {% if client_abc and client_abc.category == 'A' %}
             <span class="badge bg-success text-white px-2.5 py-1.5 fw-bold shadow-xs" style="font-size: 0.8rem;" title="Автоматичний ABC (за оплатами): ТОП-80% виручки">
@@ -295,13 +295,23 @@
                     </div>
 
                     <div class="mb-2 p-2 bg-primary-subtle border border-primary rounded-3">
-                        <label class="form-label mb-1 fw-bold text-primary-emphasis small">✋ Ручний ABC-аналіз (Потенціал клієнта):</label>
-                        <select name="manual_abc" class="form-select form-select-sm fw-bold border-primary">
-                            <option value="" {% if not client.manual_abc %}selected{% endif %}>⚪ Не вказано</option>
-                            <option value="A" {% if client.manual_abc == 'A' %}selected{% endif %}>🅰️ Група A — Ключовий потенціал (VIP)</option>
-                            <option value="B" {% if client.manual_abc == 'B' %}selected{% endif %}>🅱️ Група B — Середній потенціал (Ріст)</option>
-                            <option value="C" {% if client.manual_abc == 'C' %}selected{% endif %}>🅲 Група C — Базовий потенціал</option>
-                        </select>
+                        <div class="row g-2">
+                            <div class="col-7">
+                                <label class="form-label mb-1 fw-bold text-primary-emphasis small">✋ Ручний ABC (Потенціал):</label>
+                                <select name="manual_abc" class="form-select form-select-sm fw-bold border-primary">
+                                    <option value="" {% if not client.manual_abc %}selected{% endif %}>⚪ Не вказано</option>
+                                    <option value="A" {% if client.manual_abc == 'A' %}selected{% endif %}>🅰️ A — Ключовий (VIP)</option>
+                                    <option value="B" {% if client.manual_abc == 'B' %}selected{% endif %}>🅱️ B — Середній (Ріст)</option>
+                                    <option value="C" {% if client.manual_abc == 'C' %}selected{% endif %}>🅲 C — Базовий</option>
+                                </select>
+                            </div>
+                            <div class="col-5">
+                                <label class="form-label mb-1 fw-bold text-primary-emphasis small" title="Залиште порожнім для автоматичного підрахунку">🏆 Угод (вручну):</label>
+                                <input type="number" min="0" name="manual_deals_count" class="form-control form-control-sm fw-bold border-primary text-center"
+                                       value="{{ client.manual_deals_count if client.manual_deals_count is not none and client.manual_deals_count != '' else '' }}"
+                                       placeholder="Авто ({{ auto_deal_count or 0 }})">
+                            </div>
+                        </div>
                     </div>
 
                     <div class="mb-2">
