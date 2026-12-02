@@ -60,9 +60,9 @@ def get_db_connection():
 
 
 def calculate_clients_abc(conn, metric='actual', month_filter='', country_filter='',
-                          buyer_type_filter='', status_filter='all',
+                          buyer_type_filter='', channel_filter='', status_filter='all',
                           threshold_a=80.0, threshold_b=95.0):
-    col = 'actual_amount' if metric == 'actual' else 'planned_amount'
+    col = 'planned_amount' if metric == 'planned' else 'actual_amount'
     cur = conn.cursor(cursor_factory=DictCursor)
 
     join_cond = "c.id = sp.client_id"
@@ -73,9 +73,9 @@ def calculate_clients_abc(conn, metric='actual', month_filter='', country_filter
 
     sql = f"""
         SELECT c.id, c.name, c.country, c.buyer_type, c.acquisition_channel, c.is_active,
-               c.manual_abc,
+               c.manual_abc, c.manual_deals_count,
                COALESCE(SUM(sp.{col}), 0) AS total_sum,
-               COUNT(CASE WHEN sp.{col} > 0 THEN 1 END) AS deals_count
+               COUNT(CASE WHEN sp.{col} > 0 THEN 1 END) AS auto_deals_count
         FROM clients c
         LEFT JOIN sales_plans sp ON {join_cond}
         WHERE 1=1
@@ -92,44 +92,35 @@ def calculate_clients_abc(conn, metric='actual', month_filter='', country_filter
     if buyer_type_filter:
         sql += " AND LOWER(COALESCE(c.buyer_type, 'не вказано')) = LOWER(%s)"
         params.append(buyer_type_filter)
+    if channel_filter:
+        if channel_filter.lower() == 'none':
+            sql += " AND (c.acquisition_channel IS NULL OR c.acquisition_channel = '')"
+        else:
+            sql += " AND LOWER(COALESCE(c.acquisition_channel, '')) = LOWER(%s)"
+            params.append(channel_filter)
 
-    sql += " GROUP BY c.id ORDER BY total_sum DESC, c.name ASC"
+    sql += " GROUP BY c.id"
     cur.execute(sql, params)
     rows = cur.fetchall()
     cur.close()
 
-    grand_total = sum(float(r['total_sum'] or 0) for r in rows if float(r['total_sum'] or 0) > 0)
-    abc_map = {}
-    abc_list = []
-    cum_sum = 0.0
-    prev_cum_pct = 0.0
-    rank = 0
-
+    prepared = []
     for r in rows:
         amt = float(r['total_sum'] or 0)
-        cid = int(r['id'])
-        raw_manual = (r['manual_abc'] or '').strip().upper()
-        manual_cat = raw_manual if raw_manual in ('A', 'B', 'C') else ''
-
-        if amt > 0 and grand_total > 0:
-            rank += 1
-            share_pct = (amt / grand_total) * 100.0
-            cum_sum += amt
-            cum_pct = (cum_sum / grand_total) * 100.0
-            if prev_cum_pct < threshold_a:
-                cat = 'A'
-            elif prev_cum_pct < threshold_b:
-                cat = 'B'
-            else:
-                cat = 'C'
-            prev_cum_pct = cum_pct
+        auto_deals = int(r['auto_deals_count'] or 0)
+        raw_manual_deals = r['manual_deals_count']
+        if not month_filter and raw_manual_deals is not None:
+            deals_count = max(0, int(raw_manual_deals))
+            is_manual_deals = True
         else:
-            share_pct = 0.0
-            cum_pct = 100.0 if grand_total > 0 else 0.0
-            cat = 'none'
+            deals_count = auto_deals
+            is_manual_deals = False
 
-        item = {
-            'client_id': cid,
+        raw_manual_abc = (r['manual_abc'] or '').strip().upper()
+        manual_cat = raw_manual_abc if raw_manual_abc in ('A', 'B', 'C') else ''
+
+        prepared.append({
+            'client_id': int(r['id']),
             'name': r['name'] or '',
             'country': r['country'] or '-',
             'buyer_type': r['buyer_type'] or 'не вказано',
@@ -137,17 +128,83 @@ def calculate_clients_abc(conn, metric='actual', month_filter='', country_filter
             'is_active': r['is_active'] if r['is_active'] is not None else True,
             'manual_abc': manual_cat,
             'amount': round(amt, 2),
-            'deals_count': int(r['deals_count'] or 0),
-            'share_pct': round(share_pct, 2),
-            'cum_pct': round(cum_pct, 2),
-            'category': cat,
-            'rank': rank if amt > 0 else None
-        }
-        abc_map[cid] = item
+            'auto_deals_count': auto_deals,
+            'deals_count': deals_count,
+            'is_manual_deals': is_manual_deals,
+            'manual_deals_count': int(raw_manual_deals) if raw_manual_deals is not None else None
+        })
+
+    grand_total = sum(x['amount'] for x in prepared if x['amount'] > 0)
+    total_deals = sum(x['deals_count'] for x in prepared if x['deals_count'] > 0)
+
+    # Calculate metric score (%) for ranking & Pareto classification
+    for item in prepared:
+        rev_share = (item['amount'] / grand_total * 100.0) if (grand_total > 0 and item['amount'] > 0) else 0.0
+        deals_share = (item['deals_count'] / total_deals * 100.0) if (total_deals > 0 and item['deals_count'] > 0) else 0.0
+
+        if metric == 'deals':
+            score_pct = deals_share
+            has_value = item['deals_count'] > 0 and total_deals > 0
+        elif metric == 'combined':
+            if grand_total > 0 and total_deals > 0:
+                score_pct = 0.70 * rev_share + 0.30 * deals_share
+            elif grand_total > 0:
+                score_pct = rev_share
+            elif total_deals > 0:
+                score_pct = deals_share
+            else:
+                score_pct = 0.0
+            has_value = score_pct > 0
+        else:  # 'actual' or 'planned'
+            score_pct = rev_share
+            has_value = item['amount'] > 0 and grand_total > 0
+
+        item['_score_pct'] = score_pct
+        item['_has_value'] = has_value
+        item['avg_check'] = round(item['amount'] / item['deals_count'], 2) if (item['deals_count'] > 0 and item['amount'] > 0) else 0.0
+
+    if metric == 'deals':
+        prepared.sort(key=lambda x: (-x['deals_count'], -x['amount'], x['name'].lower()))
+    elif metric == 'combined':
+        prepared.sort(key=lambda x: (-x['_score_pct'], -x['amount'], -x['deals_count'], x['name'].lower()))
+    else:
+        prepared.sort(key=lambda x: (-x['amount'], -x['deals_count'], x['name'].lower()))
+
+    abc_map = {}
+    abc_list = []
+    cum_pct_acc = 0.0
+    prev_cum_pct = 0.0
+    rank = 0
+
+    for item in prepared:
+        if item['_has_value']:
+            rank += 1
+            share_pct = item['_score_pct']
+            cum_pct_acc = min(100.0, cum_pct_acc + share_pct)
+            if prev_cum_pct < threshold_a:
+                cat = 'A'
+            elif prev_cum_pct < threshold_b:
+                cat = 'B'
+            else:
+                cat = 'C'
+            prev_cum_pct = cum_pct_acc
+            item['rank'] = rank
+        else:
+            share_pct = 0.0
+            cum_pct_acc_display = 100.0 if (grand_total > 0 or (metric in ('deals', 'combined') and total_deals > 0)) else 0.0
+            cat = 'none'
+            item['rank'] = None
+
+        item['share_pct'] = round(share_pct, 2)
+        item['cum_pct'] = round(cum_pct_acc if item['_has_value'] else cum_pct_acc_display, 2)
+        item['category'] = cat
+        item.pop('_score_pct', None)
+        item.pop('_has_value', None)
+
+        abc_map[item['client_id']] = item
         abc_list.append(item)
 
     return abc_map, abc_list, round(grand_total, 2)
-
 def login_required(f):
     from functools import wraps
     @wraps(f)
@@ -360,7 +417,8 @@ def init_db():
             eima_meeting TEXT,
             promo_offer_brand TEXT,
             promo_offer_part TEXT,
-            manual_abc TEXT
+            manual_abc TEXT,
+            manual_deals_count INTEGER
         )
     ''')
     
@@ -377,7 +435,8 @@ def init_db():
         'eima_meeting': 'TEXT',
         'promo_offer_brand': 'TEXT',
         'promo_offer_part': 'TEXT',
-        'manual_abc': 'TEXT'
+        'manual_abc': 'TEXT',
+        'manual_deals_count': 'INTEGER'
     }
     
     for field, f_type in new_fields.items():
@@ -688,7 +747,7 @@ def index():
     ]
 
     dict_cursor.execute("""
-        SELECT id, name, country, buyer_type, acquisition_channel, is_active, manual_abc
+        SELECT id, name, country, buyer_type, acquisition_channel, is_active, manual_abc, manual_deals_count
         FROM clients
         ORDER BY name ASC
     """)
@@ -700,7 +759,8 @@ def index():
             'buyer_type': r['buyer_type'] or 'не вказано',
             'acquisition_channel': r['acquisition_channel'] or '',
             'is_active': r['is_active'] if r['is_active'] is not None else True,
-            'manual_abc': (r['manual_abc'] or '').strip().upper() if r['manual_abc'] else ''
+            'manual_abc': (r['manual_abc'] or '').strip().upper() if r['manual_abc'] else '',
+            'manual_deals_count': int(r['manual_deals_count']) if r['manual_deals_count'] is not None else None
         }
         for r in dict_cursor.fetchall()
     ]
@@ -1089,10 +1149,29 @@ def add_quick_sale(client_id):
         except Exception:
             next_date = (datetime.now() + timedelta(days=next_action_days)).strftime("%Y-%m-%d")
             
-        cursor.execute(
-            "UPDATE clients SET deal_stage = 'paid', next_event_date = %s, next_event_type = 'call' WHERE id = %s",
-            (next_date, client_id)
-        )
+        cursor.execute("SELECT manual_deals_count FROM clients WHERE id = %s", (client_id,))
+        md_row = cursor.fetchone()
+        cur_manual_deals = md_row[0] if md_row else None
+
+        if cur_manual_deals is not None:
+            new_manual_deals = int(cur_manual_deals) + 1
+            cursor.execute(
+                "UPDATE clients SET deal_stage = 'paid', next_event_date = %s, next_event_type = 'call', manual_deals_count = %s WHERE id = %s",
+                (next_date, new_manual_deals, client_id)
+            )
+        elif existing_plan:
+            cursor.execute("SELECT COUNT(*) FROM sales_plans WHERE client_id = %s AND actual_amount > 0", (client_id,))
+            auto_cnt = int(cursor.fetchone()[0] or 0)
+            new_manual_deals = auto_cnt + 1
+            cursor.execute(
+                "UPDATE clients SET deal_stage = 'paid', next_event_date = %s, next_event_type = 'call', manual_deals_count = %s WHERE id = %s",
+                (next_date, new_manual_deals, client_id)
+            )
+        else:
+            cursor.execute(
+                "UPDATE clients SET deal_stage = 'paid', next_event_date = %s, next_event_type = 'call' WHERE id = %s",
+                (next_date, client_id)
+            )
         
         inv_text = f" Рахунок/ТТН: {invoice_no}." if invoice_no else ""
         current_dt = datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -1593,6 +1672,14 @@ def edit_client(client_id):
     manual_abc = request.form.get('manual_abc', '').strip().upper()
     if manual_abc not in ('A', 'B', 'C'):
         manual_abc = ''
+    raw_manual_deals = request.form.get('manual_deals_count', '').strip()
+    if raw_manual_deals == '':
+        manual_deals_count = None
+    else:
+        try:
+            manual_deals_count = max(0, int(raw_manual_deals))
+        except Exception:
+            manual_deals_count = None
     
     if interest_level != 'зацікавленість':
         deal_stage = 'none'
@@ -1616,9 +1703,9 @@ def edit_client(client_id):
         cursor.execute(
             """UPDATE clients SET name=%s, country=%s, address=%s, contact_person=%s, position=%s, phone=%s, email=%s, 
                                   website=%s, buyer_type=%s, acquisition_channel=%s, created_at=%s, brands=%s, contact_person_2=%s, position_2=%s, 
-                                  phone_2=%s, email_2=%s, interest_level=%s, next_event_date=%s, next_event_type=%s, mayer_reg=%s, whatsapp_1=%s, whatsapp_2=%s, deal_stage=%s, aftermarket_companies=%s, eima_meeting=%s, promo_offer_brand=%s, promo_offer_part=%s, manual_abc=%s WHERE id=%s""",
+                                  phone_2=%s, email_2=%s, interest_level=%s, next_event_date=%s, next_event_type=%s, mayer_reg=%s, whatsapp_1=%s, whatsapp_2=%s, deal_stage=%s, aftermarket_companies=%s, eima_meeting=%s, promo_offer_brand=%s, promo_offer_part=%s, manual_abc=%s, manual_deals_count=%s WHERE id=%s""",
             (name, country, address, contact_person, position, phone, email, website, buyer_type, acquisition_channel, created_at, brands,
-             contact_person_2, position_2, phone_2, email_2, interest_level, next_event_date, next_event_type, mayer_reg, whatsapp_1, whatsapp_2, deal_stage, aftermarket_companies, eima_meeting, promo_offer_brand, promo_offer_part, manual_abc, client_id)
+             contact_person_2, position_2, phone_2, email_2, interest_level, next_event_date, next_event_type, mayer_reg, whatsapp_1, whatsapp_2, deal_stage, aftermarket_companies, eima_meeting, promo_offer_brand, promo_offer_part, manual_abc, manual_deals_count, client_id)
         )
         conn.commit()
         cursor.close()
@@ -1764,7 +1851,14 @@ def client_detail(client_id):
     
     cursor.execute("SELECT COUNT(*), COALESCE(SUM(actual_amount), 0) FROM sales_plans WHERE client_id = %s AND actual_amount > 0", (client_id,))
     deal_stats_row = cursor.fetchone()
-    deal_count = deal_stats_row[0] if deal_stats_row else 0
+    auto_deal_count = int(deal_stats_row[0]) if deal_stats_row else 0
+    raw_cd_manual_deals = client.get('manual_deals_count')
+    if raw_cd_manual_deals is not None and str(raw_cd_manual_deals).strip() != '':
+        deal_count = int(raw_cd_manual_deals)
+        is_manual_deals = True
+    else:
+        deal_count = auto_deal_count
+        is_manual_deals = False
     deal_total_sum = float(deal_stats_row[1]) if deal_stats_row else 0.0
 
     cursor.execute("SELECT * FROM negotiations WHERE client_id = %s ORDER BY id DESC", (client_id,))
@@ -1807,6 +1901,8 @@ def client_detail(client_id):
         client_lost_demand=client_lost_demand, 
         json_events_by_date=json_events_by_date,
         deal_count=deal_count,
+        auto_deal_count=auto_deal_count,
+        is_manual_deals=is_manual_deals,
         deal_total_sum=deal_total_sum,
         banners=get_available_banners(),
         prices=get_available_prices(),
@@ -2044,6 +2140,33 @@ def set_manual_abc(client_id):
         return jsonify({'success': False, 'message': f'Помилка збереження: {str(e)}'}), 500
 
 
+@app.route('/set_manual_deals/<int:client_id>', methods=['POST'])
+@login_required
+def set_manual_deals(client_id):
+    data = request.get_json(silent=True) or {}
+    raw_val = data.get('manual_deals_count')
+    if raw_val is None or str(raw_val).strip() == '':
+        val = None
+    else:
+        try:
+            val = int(raw_val)
+            if val < 0 or val > 100000:
+                return jsonify({'success': False, 'message': 'Кількість угод має бути від 0 до 100000.'}), 400
+        except Exception:
+            return jsonify({'success': False, 'message': 'Введіть коректне ціле число.'}), 400
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("UPDATE clients SET manual_deals_count = %s WHERE id = %s", (val, client_id))
+        conn.commit()
+        cursor.close()
+        conn.close()
+        return jsonify({'success': True, 'client_id': client_id, 'manual_deals_count': val})
+    except Exception as e:
+        return jsonify({'success': False, 'message': f'Помилка збереження: {str(e)}'}), 500
+
+
 @app.route('/export_abc_excel')
 @login_required
 def export_abc_excel():
@@ -2052,6 +2175,7 @@ def export_abc_excel():
     month_filter = request.args.get('month', '').strip()
     country_filter = request.args.get('country', '').strip()
     buyer_type_filter = request.args.get('buyer_type', '').strip()
+    channel_filter = request.args.get('channel', '').strip()
     status_filter = request.args.get('status', 'all').strip().lower()
     include_zero = request.args.get('include_zero', '0') == '1'
     only_growth = request.args.get('only_growth', '0') == '1'
@@ -2069,6 +2193,7 @@ def export_abc_excel():
         month_filter=month_filter,
         country_filter=country_filter,
         buyer_type_filter=buyer_type_filter,
+        channel_filter=channel_filter,
         status_filter=status_filter,
         threshold_a=th_a,
         threshold_b=th_b
@@ -2089,7 +2214,7 @@ def export_abc_excel():
 
     if mode == 'manual':
         order_map = {'A': 0, 'B': 1, 'C': 2, '': 3}
-        abc_list.sort(key=lambda x: (order_map.get(x['manual_abc'], 3), -x['amount'], x['name'].lower()))
+        abc_list.sort(key=lambda x: (order_map.get(x['manual_abc'], 3), -x['amount'], -x['deals_count'], x['name'].lower()))
 
     rows_detail = []
     for idx, item in enumerate(abc_list, 1):
@@ -2104,20 +2229,23 @@ def export_abc_excel():
         rows_detail.append({
             '№': idx if mode == 'manual' else (item['rank'] or '-'),
             'Назва компанії': item['name'],
+            'Канал залучення': item['acquisition_channel'] or 'Не вказано',
             'Статус': 'Активний' if item['is_active'] else 'Архів',
             'Країна': item['country'],
             'Тип клієнта': item['buyer_type'],
-            'Канал залучення': item['acquisition_channel'] or '-',
             'К-сть угод': item['deals_count'],
+            'Джерело угод': 'Вручну' if item['is_manual_deals'] else 'Авто',
             'Сума (EUR)': item['amount'],
-            'Частка (%)': item['share_pct'],
+            'Середній чек (EUR)': item['avg_check'],
+            'Частка рейтингу (%)': item['share_pct'],
             'Накопичена частка (%)': item['cum_pct'],
-            'ABC (Авто)': 'Без оплат' if item['category'] == 'none' else item['category'],
+            'ABC (Авто)': 'Без даних' if item['category'] == 'none' else item['category'],
             'ABC (Потенціал)': item['manual_abc'] if item['manual_abc'] else 'Не задано',
             'Точка росту': '🔥 Потенціал росту' if is_growth_opportunity(item) else '',
             'Рекомендація': recs[active_key]
         })
 
+    total_deals_all = sum(x['deals_count'] for x in abc_list)
     if mode == 'manual':
         total_marked = sum(1 for x in abc_list if x['manual_abc'] in ('A', 'B', 'C'))
         summary_defs = [
@@ -2130,29 +2258,34 @@ def export_abc_excel():
         for grp, label in summary_defs:
             grp_items = [x for x in abc_list if x['manual_abc'] == grp]
             grp_sum = round(sum(x['amount'] for x in grp_items), 2)
+            grp_deals = sum(x['deals_count'] for x in grp_items)
             summary_rows.append({
                 'Сегмент (Ручний потенціал)': label,
                 'К-сть клієнтів': len(grp_items),
                 '% від розмічених': round((len(grp_items) / total_marked * 100), 1) if (total_marked and grp != '') else 0.0,
+                'Угод': grp_deals,
                 'Сума (EUR)': grp_sum,
                 'Частка виручки (%)': round((grp_sum / grand_total * 100), 1) if grand_total else 0.0
             })
     else:
-        total_paying = sum(1 for x in abc_list if x['category'] != 'none')
+        total_ranked = sum(1 for x in abc_list if x['category'] != 'none')
         summary_defs = [
             ('A', f'Група A (до {th_a:.0f}%)'),
             ('B', f'Група B ({th_a:.0f}–{th_b:.0f}%)'),
             ('C', f'Група C ({th_b:.0f}–100%)'),
-            ('none', 'Без оплат (0 €)')
+            ('none', 'Поза рейтингом (0)')
         ]
         summary_rows = []
         for grp, label in summary_defs:
             grp_items = [x for x in abc_list if x['category'] == grp]
             grp_sum = round(sum(x['amount'] for x in grp_items), 2)
+            grp_deals = sum(x['deals_count'] for x in grp_items)
             summary_rows.append({
                 'Сегмент (Авто Парето)': label,
                 'К-сть клієнтів': len(grp_items),
-                '% від клієнтів з оплатами': round((len(grp_items) / total_paying * 100), 1) if (total_paying and grp != 'none') else 0.0,
+                '% від ранжованих': round((len(grp_items) / total_ranked * 100), 1) if (total_ranked and grp != 'none') else 0.0,
+                'Угод': grp_deals,
+                '% угод': round((grp_deals / total_deals_all * 100), 1) if total_deals_all else 0.0,
                 'Сума (EUR)': grp_sum,
                 'Частка виручки (%)': round((grp_sum / grand_total * 100), 1) if grand_total else 0.0
             })
@@ -2163,15 +2296,14 @@ def export_abc_excel():
         pd.DataFrame(summary_rows).to_excel(writer, index=False, sheet_name='Зведена статистика')
     output.seek(0)
 
-    mode_tag = 'Manual' if mode == 'manual' else ('Fact' if metric == 'actual' else 'Plan')
+    metric_tags = {'actual': 'Fact', 'planned': 'Plan', 'deals': 'Deals', 'combined': 'Combined'}
+    mode_tag = 'Manual' if mode == 'manual' else metric_tags.get(metric, 'Fact')
     return send_file(
         output,
         mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         as_attachment=True,
         download_name=f'Mayer_CRM_ABC_{mode_tag}_{datetime.now().strftime("%Y-%m-%d")}.xlsx'
     )
-
-
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
     app.run(host='0.0.0.0', port=port)
