@@ -552,60 +552,188 @@
 
 <!-- ВІКНО: УПУЩЕНИЙ ПОПИТ -->
 <div id="window-demand-win" class="crm-window" style="display: none;">
-    <div class="row g-3">
-        <div class="col-md-4">
+    <!-- KPI-КАРТКИ УПУЩЕНОГО ПОПИТУ -->
+    <div class="row g-2 mb-2">
+        <div class="col-md-3">
+            <div class="card border-start border-4 border-danger shadow-xs h-100">
+                <div class="card-body py-2 px-3">
+                    <span class="text-uppercase text-muted fw-bold" style="font-size: 0.68rem;">💰 Загальна упущена вигода</span>
+                    <h5 class="mb-0 mt-0.5 fw-bold text-danger" id="demand-kpi-total-val">{{ "{:,.2f}".format(demand_stats.total_value or 0) }} €</h5>
+                    <small class="text-muted" id="demand-kpi-total-meta">Записів: {{ demand_stats.total_count or 0 }} · {{ demand_stats.total_qty or 0 }} шт.</small>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card border-start border-4 border-success shadow-xs h-100">
+                <div class="card-body py-2 px-3">
+                    <span class="text-uppercase text-muted fw-bold" style="font-size: 0.68rem;">✅ Є в каталозі MAYER (Так)</span>
+                    <h5 class="mb-0 mt-0.5 fw-bold text-success" id="demand-kpi-in-cat-val">{{ "{:,.2f}".format(demand_stats.in_catalog_value or 0) }} €</h5>
+                    <small class="text-muted" id="demand-kpi-in-cat-cnt">Позицій: {{ demand_stats.in_catalog_count or 0 }} · Сигнал на склад</small>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card border-start border-4 border-warning shadow-xs h-100">
+                <div class="card-body py-2 px-3">
+                    <span class="text-uppercase text-muted fw-bold" style="font-size: 0.68rem;">❌ Немає в каталозі MAYER (Ні)</span>
+                    <h5 class="mb-0 mt-0.5 fw-bold text-dark" id="demand-kpi-not-cat-val">{{ "{:,.2f}".format(demand_stats.not_in_catalog_value or 0) }} €</h5>
+                    <small class="text-muted" id="demand-kpi-not-cat-cnt">Позицій: {{ demand_stats.not_in_catalog_count or 0 }} · Потенціал розширення</small>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card border-start border-4 border-primary shadow-xs h-100">
+                <div class="card-body py-2 px-3 d-flex flex-column justify-content-between">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span class="text-uppercase text-muted fw-bold" style="font-size: 0.68rem;">⚡ Швидкі дії</span>
+                        <span id="demand-save-toast" class="badge bg-success-subtle text-success border border-success" style="display: none; font-size: 0.68rem;">✔ Оновлено</span>
+                    </div>
+                    <div class="d-flex gap-1.5">
+                        <button type="button" class="btn btn-sm btn-danger fw-bold flex-fill py-1" data-bs-toggle="modal" data-bs-target="#addLostDemandModal">
+                            ➕ Додати
+                        </button>
+                        <button type="button" class="btn btn-sm btn-success fw-bold flex-fill py-1" onclick="exportLostDemandExcel()">
+                            <i class="bi bi-file-earmark-excel"></i> Excel
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row g-2">
+        <div class="col-md-3">
             <div class="card border-0 shadow-sm">
-                <div class="card-header bg-danger text-white py-2.5 fw-bold">🔥 ТОП-10 дефіцитних артикулів</div>
-                <div class="card-body p-2 bg-light">
-                    <ul class="list-group list-group-flush rounded-3">
+                <div class="card-header bg-danger text-white py-2 fw-bold" style="font-size: 0.88rem;">🔥 ТОП-10 дефіцитних артикулів</div>
+                <div class="card-body p-2 bg-light" style="max-height: 68vh; overflow-y: auto;">
+                    <ul class="list-group list-group-flush rounded-3" style="font-size: 0.82rem;">
                         {% for top in top_demand %}
-                        <li class="list-group-item d-flex justify-content-between align-items-center p-2.5">
-                            <div>
+                        <li class="list-group-item d-flex justify-content-between align-items-start p-2">
+                            <div class="me-2">
                                 <strong class="text-dark">{{ top.article }}</strong>
+                                {% if top.in_mayer_catalog == 'Так' %}
+                                    <span class="badge bg-success-subtle text-success border border-success-subtle" style="font-size: 0.64rem;">MAYER: Так</span>
+                                {% else %}
+                                    <span class="badge bg-light text-muted border" style="font-size: 0.64rem;">MAYER: Ні</span>
+                                {% endif %}
                                 <br><small class="text-muted">{{ top.title or 'Без назви' }}</small>
                             </div>
-                            <div class="text-end">
-                                <span class="badge bg-danger rounded-pill fw-bold">{{ top.request_count }} зап.</span>
-                                <br><small class="fw-bold text-primary">{{ top.total_qty }} шт.</small>
+                            <div class="text-end text-nowrap">
+                                <span class="badge bg-danger rounded-pill fw-bold">{{ top.request_count }} зап. · {{ top.total_qty }} шт.</span>
+                                {% if top.total_lost_value and top.total_lost_value > 0 %}
+                                <br><small class="fw-bold text-danger">{{ "{:,.2f}".format(top.total_lost_value) }} €</small>
+                                {% endif %}
                             </div>
                         </li>
                         {% endfor %}
+                        {% if not top_demand %}
+                        <li class="list-group-item text-center text-muted py-3">Немає записів.</li>
+                        {% endif %}
                     </ul>
                 </div>
             </div>
         </div>
-        <div class="col-md-8">
+
+        <div class="col-md-9">
             <div class="card border-0 shadow-sm">
-                <div class="card-header bg-dark text-white py-2.5 fw-bold">📋 Журнал запитів відсутніх товарів</div>
-                <div class="table-responsive" style="max-height: 75vh; overflow-y: auto;">
-                    <table class="table table-hover align-middle mb-0" style="font-size: 0.85rem;">
-                        <thead class="table-light">
+                <div class="card-header bg-dark text-white py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <span class="fw-bold">📋 Журнал запитів відсутніх товарів</span>
+                    <div class="d-flex flex-wrap align-items-center gap-1.5">
+                        <input type="text" id="demand-filter-search" class="form-control form-control-sm" style="width: 190px;" placeholder="🔍 Артикул / назва / клієнт..." onkeyup="filterLostDemandTable()">
+                        <select id="demand-filter-catalog" class="form-select form-select-sm fw-semibold" style="width: auto;" onchange="filterLostDemandTable()">
+                            <option value="">Каталог MAYER: Усі</option>
+                            <option value="Так">✅ В каталозі (Так)</option>
+                            <option value="Ні">❌ Немає в каталозі (Ні)</option>
+                        </select>
+                        <select id="demand-filter-status" class="form-select form-select-sm fw-semibold" style="width: auto;" onchange="filterLostDemandTable()">
+                            <option value="">Статус: Усі</option>
+                            <option value="lost">🔴 Відмова</option>
+                            <option value="waiting">🟡 В очікуванні</option>
+                            <option value="replaced">🟢 Заміна/Аналог</option>
+                        </select>
+                        <button type="button" class="btn btn-sm btn-outline-light py-0.5 px-2" onclick="resetLostDemandFilters()" title="Скинути фільтри">✕</button>
+                    </div>
+                </div>
+                <div class="table-responsive" style="max-height: 66vh; overflow-y: auto;">
+                    <table class="table table-sm table-hover align-middle mb-0" id="lostDemandTable" style="font-size: 0.82rem;">
+                        <thead class="table-light position-sticky top-0" style="z-index: 4;">
                             <tr>
-                                <th>Дата</th><th>Артикул</th><th>Назва/Бренд</th><th>К-сть</th><th>Клієнт</th><th>Статус</th><th>Коментар</th><th>Дія</th>
+                                <th style="width: 9%;">Дата</th>
+                                <th style="width: 10%;">Артикул</th>
+                                <th style="width: 14%;">Назва / Бренд</th>
+                                <th style="width: 5%;" class="text-center">К-сть</th>
+                                <th style="width: 9%;" class="text-center" title="Клікніть бейдж, щоб швидко перемкнути Так/Ні">Каталог MAYER</th>
+                                <th style="width: 8%;" class="text-end">Ціна, €</th>
+                                <th style="width: 10%;" class="text-end">Упущена вигода, €</th>
+                                <th style="width: 12%;">Клієнт</th>
+                                <th style="width: 8%;" class="text-center">Статус</th>
+                                <th style="width: 10%;">Коментар</th>
+                                <th style="width: 5%;" class="text-center">Дія</th>
                             </tr>
                         </thead>
-                        <tbody>
+                        <tbody id="lost-demand-tbody">
                             {% for dem in lost_demand_list %}
-                            <tr>
-                                <td class="font-monospace small">{{ dem.created_at }}</td>
+                            <tr class="demand-row"
+                                data-id="{{ dem.id }}"
+                                data-search="{{ (dem.article or '')|lower }} {{ (dem.title or '')|lower }} {{ (dem.client_name or '')|lower }} {{ (dem.note or '')|lower }}"
+                                data-catalog="{{ dem.in_mayer_catalog or 'Ні' }}"
+                                data-status="{{ dem.status or 'lost' }}"
+                                data-qty="{{ dem.quantity or 0 }}"
+                                data-price="{{ dem.price or 0 }}"
+                                data-lost-value="{{ dem.lost_value or 0 }}">
+                                <td class="font-monospace small text-muted">{{ dem.created_at }}</td>
                                 <td><strong class="text-danger">{{ dem.article }}</strong></td>
                                 <td>{{ dem.title or '-' }}</td>
                                 <td class="fw-bold text-center">{{ dem.quantity }}</td>
-                                <td>{% if dem.client_id %}<a href="/client/{{ dem.client_id }}" class="fw-bold text-decoration-none">🏢 {{ dem.client_name }}</a>{% else %}-{% endif %}</td>
-                                <td>
-                                    {% if dem.status == 'lost' %}<span class="badge badge-soft-danger">🔴 Відмова</span>
-                                    {% elif dem.status == 'waiting' %}<span class="badge badge-soft-warning">🟡 В очікуванні</span>
-                                    {% else %}<span class="badge badge-soft-success">🟢 Заміна/Аналог</span>{% endif %}
+                                <td class="text-center">
+                                    <button type="button"
+                                            class="btn btn-xs fw-bold py-0 px-2 {% if dem.in_mayer_catalog == 'Так' %}btn-success{% else %}btn-outline-secondary{% endif %}"
+                                            style="font-size: 0.72rem;"
+                                            onclick="toggleDemandCatalog({{ dem.id }}, this)"
+                                            title="Клікніть, щоб перемкнути Так / Ні">
+                                        {% if dem.in_mayer_catalog == 'Так' %}✅ Так{% else %}❌ Ні{% endif %}
+                                    </button>
                                 </td>
-                                <td style="white-space: pre-line;">{{ dem.note or '-' }}</td>
-                                <td>
-                                    <form action="/delete_lost_demand/{{ dem.id }}" method="POST" onsubmit="return confirm('Видалити запис?');">
-                                        <button type="submit" class="btn btn-xs btn-outline-danger py-0 px-1">🗑️</button>
+                                <td class="text-end font-monospace">{% if dem.price and dem.price > 0 %}{{ "{:,.2f}".format(dem.price) }} €{% else %}<span class="text-muted">0.00 €</span>{% endif %}</td>
+                                <td class="text-end fw-bold font-monospace {% if dem.lost_value and dem.lost_value > 0 %}text-danger{% else %}text-muted{% endif %}">{{ "{:,.2f}".format(dem.lost_value or 0) }} €</td>
+                                <td>{% if dem.client_id %}<a href="/client/{{ dem.client_id }}" class="fw-bold text-decoration-none">🏢 {{ dem.client_name }}</a>{% else %}-{% endif %}</td>
+                                <td class="text-center">
+                                    {% if dem.status == 'lost' %}<span class="badge badge-soft-danger">🔴 Відмова</span>
+                                    {% elif dem.status == 'waiting' %}<span class="badge badge-soft-warning">🟡 Очікує</span>
+                                    {% else %}<span class="badge badge-soft-success">🟢 Аналог</span>{% endif %}
+                                </td>
+                                <td class="small" style="white-space: pre-line;">{{ dem.note or '-' }}</td>
+                                <td class="text-center text-nowrap">
+                                    <button type="button"
+                                            class="btn btn-xs btn-outline-primary py-0 px-1 btn-edit-demand"
+                                            data-id="{{ dem.id }}"
+                                            data-article="{{ dem.article or '' }}"
+                                            data-title="{{ dem.title or '' }}"
+                                            data-quantity="{{ dem.quantity or 1 }}"
+                                            data-catalog="{{ dem.in_mayer_catalog or 'Ні' }}"
+                                            data-price="{{ dem.price or 0 }}"
+                                            data-status="{{ dem.status or 'lost' }}"
+                                            data-note="{{ dem.note or '' }}"
+                                            title="Редагувати запис">✏️</button>
+                                    <form action="/delete_lost_demand/{{ dem.id }}" method="POST" style="display:inline;" onsubmit="return confirm('Видалити запис?');">
+                                        <button type="submit" class="btn btn-xs btn-outline-danger py-0 px-1" title="Видалити">🗑️</button>
                                     </form>
                                 </td>
                             </tr>
                             {% endfor %}
+                            {% if not lost_demand_list %}
+                            <tr><td colspan="11" class="text-center text-muted py-4">Журнал упущеного попиту порожній.</td></tr>
+                            {% endif %}
                         </tbody>
+                        <tfoot class="table-light fw-bold border-top position-sticky bottom-0">
+                            <tr>
+                                <td colspan="3" class="text-end text-uppercase small">Разом за фільтром (<span id="demand-foot-count">{{ lost_demand_list|length }}</span> зап.):</td>
+                                <td class="text-center text-primary" id="demand-foot-qty">{{ demand_stats.total_qty or 0 }}</td>
+                                <td colspan="2" class="text-end small text-muted">Упущена вигода:</td>
+                                <td class="text-end text-danger fs-6 font-monospace" id="demand-foot-val">{{ "{:,.2f}".format(demand_stats.total_value or 0) }} €</td>
+                                <td colspan="4"></td>
+                            </tr>
+                        </tfoot>
                     </table>
                 </div>
             </div>
@@ -904,13 +1032,27 @@
                     </select>
                 </div>
                 <div class="col-md-2">
-                    <label class="form-label mb-0 fw-bold small">Країна:</label>
-                    <select id="abc-country" class="form-select form-select-sm" onchange="renderAbcAnalysis()">
-                        <option value="">Усі країни</option>
-                        {% for c_item in countries %}
-                        <option value="{{ c_item }}">{{ c_item }}</option>
-                        {% endfor %}
-                    </select>
+                    <label class="form-label mb-0 fw-bold small">Країни (мультивибір):</label>
+                    <div class="dropdown w-100">
+                        <button class="btn btn-sm btn-white border dropdown-toggle w-100 text-start text-truncate py-1 px-2 d-flex justify-content-between align-items-center"
+                                type="button" id="abcCountryDropdownBtn" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" style="font-size: 0.8rem; background-color: #fff;">
+                            <span id="abcCountryDropdownBtnText">Усі країни</span>
+                        </button>
+                        <div class="dropdown-menu shadow p-2" aria-labelledby="abcCountryDropdownBtn" style="max-height: 260px; overflow-y: auto; width: 220px; font-size: 0.82rem;">
+                            <div class="d-flex justify-content-between mb-2 pb-1 border-bottom">
+                                <button type="button" class="btn btn-xs btn-outline-primary py-0 px-1.5" onclick="selectAllAbcCountries(true)">Всі</button>
+                                <button type="button" class="btn btn-xs btn-outline-secondary py-0 px-1.5" onclick="selectAllAbcCountries(false)">Скинути</button>
+                            </div>
+                            {% for c_item in countries %}
+                            <div class="form-check my-1">
+                                <input class="form-check-input abc-country-cb" type="checkbox" value="{{ c_item|lower }}" id="abc_cb_country_{{ loop.index }}" onchange="renderAbcAnalysis()">
+                                <label class="form-check-label text-truncate d-block" for="abc_cb_country_{{ loop.index }}" style="cursor: pointer;">
+                                    {{ c_item }}
+                                </label>
+                            </div>
+                            {% endfor %}
+                        </div>
+                    </div>
                 </div>
                 <div class="col-md-3">
                     <label class="form-label mb-0 fw-bold small">Тип покупця:</label>
@@ -928,7 +1070,42 @@
                 </div>
             </div>
 
-            <div class="row g-2 align-items-end pt-1 border-top" style="font-size: 0.82rem;">
+            <div class="row g-2 align-items-end pt-1 border-top mb-2" style="font-size: 0.82rem;">
+                <div class="col-md-2">
+                    <label class="form-label mb-0 fw-bold small">Зацікавленість:</label>
+                    <select id="abc-interest" class="form-select form-select-sm" onchange="renderAbcAnalysis()">
+                        <option value="">Усі статуси</option>
+                        <option value="зацікавленість">😍 Висока</option>
+                        <option value="середня зацікавленість">🤔 Середня</option>
+                        <option value="немає зацікавленості">😴 Немає</option>
+                        <option value="не опрацьовано">❓ Не опр.</option>
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label mb-0 fw-bold small">Етап угоди:</label>
+                    <select id="abc-stage" class="form-select form-select-sm" onchange="renderAbcAnalysis()">
+                        <option value="">Усі етапи</option>
+                        <option value="none">⚪ Без угоди</option>
+                        <option value="request">📩 Запит на підбір</option>
+                        <option value="kp_sent">📋 КП надіслано</option>
+                        <option value="invoice_sent">📄 Рахунок надіслано</option>
+                        <option value="paid">💰 Оплачено</option>
+                        <option value="shipped">📦 Відвантажено</option>
+                        <option value="refused">❌ Відмова</option>
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label mb-0 fw-bold small">Бренд клієнта:</label>
+                    <select id="abc-brand" class="form-select form-select-sm" onchange="renderAbcAnalysis()">
+                        <option value="">Усі бренди</option>
+                        <option value="vaderstad">Vaderstad</option>
+                        <option value="horsch">Horsch</option>
+                        <option value="kverneland">Kverneland</option>
+                        <option value="gaspardo">Gaspardo</option>
+                        <option value="pottinger">Pottinger</option>
+                        <option value="інші">Інші</option>
+                    </select>
+                </div>
                 <div class="col-md-2">
                     <label class="form-label mb-0 fw-bold small">Статус:</label>
                     <select id="abc-status" class="form-select form-select-sm" onchange="renderAbcAnalysis()">
@@ -955,11 +1132,13 @@
                         <option value="none">⚪ Без групи / 0</option>
                     </select>
                 </div>
-                <div class="col-md-4">
-                    <label class="form-label mb-0 fw-bold small">Пошук компанії / країни:</label>
-                    <input type="text" id="abc-search" class="form-control form-control-sm" placeholder="🔍 Введіть назву компанії або країну..." onkeyup="renderAbcAnalysis()">
+            </div>
+
+            <div class="row g-2 align-items-center pt-1 border-top" style="font-size: 0.82rem;">
+                <div class="col-md-8">
+                    <input type="text" id="abc-search" class="form-control form-control-sm" placeholder="🔍 Швидкий пошук по компанії, країні або каналу..." onkeyup="renderAbcAnalysis()">
                 </div>
-                <div class="col-md-2 d-flex align-items-center justify-content-md-end pb-1">
+                <div class="col-md-4 d-flex align-items-center justify-content-md-end">
                     <div class="form-check mb-0">
                         <input class="form-check-input" type="checkbox" id="abc-include-zero" onchange="renderAbcAnalysis()">
                         <label class="form-check-label small fw-semibold" for="abc-include-zero" id="abc-include-zero-label">Показати 0 €</label>
@@ -1417,6 +1596,138 @@
                 <div class="modal-footer bg-light py-2">
                     <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Скасувати</button>
                     <button type="submit" class="btn btn-sm btn-primary fw-bold px-4">🚀 Імпортувати</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- МОДАЛЬНЕ ВІКНО: ДОДАТИ УПУЩЕНИЙ ПОПИТ -->
+<div class="modal fade" id="addLostDemandModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-danger text-white py-2.5">
+                <h6 class="modal-title fw-bold">📦 Додати запис у «Упущений попит»</h6>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form action="/add_lost_demand" method="POST" onsubmit="syncDemandClientId()">
+                <input type="hidden" name="redirect_to" value="demand">
+                <div class="modal-body p-3 bg-light-subtle" style="font-size: 0.85rem;">
+                    <div class="mb-2">
+                        <label class="form-label mb-0 fw-bold">Клієнт (необов'язково):</label>
+                        <input type="text" id="demand_client_search" class="form-control form-control-sm" placeholder="🔍 Почніть писати назву клієнта..." list="clients_datalist" oninput="syncDemandClientId()" autocomplete="off">
+                        <input type="hidden" id="demand_real_client_id" name="client_id">
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-5">
+                            <label class="form-label mb-0 fw-bold">Артикул / OEM *</label>
+                            <input type="text" name="article" class="form-control form-control-sm fw-bold text-danger" placeholder="Напр: 428311" required>
+                        </div>
+                        <div class="col-7">
+                            <label class="form-label mb-0 fw-bold">Назва / Бренд</label>
+                            <input type="text" name="title" class="form-control form-control-sm" placeholder="Напр: Кільце Väderstad">
+                        </div>
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-4">
+                            <label class="form-label mb-0 fw-bold">К-сть (шт.) *</label>
+                            <input type="number" name="quantity" id="add_dem_qty" class="form-control form-control-sm fw-bold text-center" value="1" min="1" required oninput="updateDemandModalPreview('add')">
+                        </div>
+                        <div class="col-4">
+                            <label class="form-label mb-0 fw-bold">Ціна за 1 шт., €</label>
+                            <input type="number" step="0.01" min="0" name="price" id="add_dem_price" class="form-control form-control-sm fw-bold text-end" value="0" oninput="updateDemandModalPreview('add')">
+                        </div>
+                        <div class="col-4">
+                            <label class="form-label mb-0 fw-bold">В каталозі MAYER</label>
+                            <select name="in_mayer_catalog" class="form-select form-select-sm fw-bold">
+                                <option value="Ні" selected>❌ Ні</option>
+                                <option value="Так">✅ Так</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="alert alert-danger py-1.5 px-2.5 mb-2 d-flex justify-content-between align-items-center small">
+                        <span>Вартість упущеної вигоди:</span>
+                        <strong id="add_dem_lost_preview" class="font-monospace">0.00 €</strong>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label mb-0 fw-bold">Статус:</label>
+                        <select name="status" class="form-select form-select-sm fw-bold">
+                            <option value="lost" selected>🔴 Немає (Відмова)</option>
+                            <option value="waiting">🟡 Чекає поставки</option>
+                            <option value="replaced">🟢 Запропоновано аналог</option>
+                        </select>
+                    </div>
+                    <div class="mb-1">
+                        <label class="form-label mb-0 fw-bold">Коментар:</label>
+                        <textarea name="note" class="form-control form-control-sm" rows="2" placeholder="Додаткові деталі запиту..."></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light py-2">
+                    <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Скасувати</button>
+                    <button type="submit" class="btn btn-sm btn-danger fw-bold px-4">💾 Зберегти запис</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- МОДАЛЬНЕ ВІКНО: РЕДАГУВАТИ УПУЩЕНИЙ ПОПИТ -->
+<div class="modal fade" id="editLostDemandModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-dark text-white py-2.5">
+                <h6 class="modal-title fw-bold">✏️ Редагувати запис «Упущений попит»</h6>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form id="editLostDemandForm" method="POST" action="">
+                <div class="modal-body p-3 bg-light-subtle" style="font-size: 0.85rem;">
+                    <div class="row g-2 mb-2">
+                        <div class="col-5">
+                            <label class="form-label mb-0 fw-bold">Артикул / OEM *</label>
+                            <input type="text" name="article" id="edit_dem_article" class="form-control form-control-sm fw-bold text-danger" required>
+                        </div>
+                        <div class="col-7">
+                            <label class="form-label mb-0 fw-bold">Назва / Бренд</label>
+                            <input type="text" name="title" id="edit_dem_title" class="form-control form-control-sm">
+                        </div>
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-4">
+                            <label class="form-label mb-0 fw-bold">К-сть (шт.) *</label>
+                            <input type="number" name="quantity" id="edit_dem_qty" class="form-control form-control-sm fw-bold text-center" min="1" required oninput="updateDemandModalPreview('edit')">
+                        </div>
+                        <div class="col-4">
+                            <label class="form-label mb-0 fw-bold">Ціна за 1 шт., €</label>
+                            <input type="number" step="0.01" min="0" name="price" id="edit_dem_price" class="form-control form-control-sm fw-bold text-end" oninput="updateDemandModalPreview('edit')">
+                        </div>
+                        <div class="col-4">
+                            <label class="form-label mb-0 fw-bold">В каталозі MAYER</label>
+                            <select name="in_mayer_catalog" id="edit_dem_catalog" class="form-select form-select-sm fw-bold">
+                                <option value="Ні">❌ Ні</option>
+                                <option value="Так">✅ Так</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="alert alert-danger py-1.5 px-2.5 mb-2 d-flex justify-content-between align-items-center small">
+                        <span>Вартість упущеної вигоди:</span>
+                        <strong id="edit_dem_lost_preview" class="font-monospace">0.00 €</strong>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label mb-0 fw-bold">Статус:</label>
+                        <select name="status" id="edit_dem_status" class="form-select form-select-sm fw-bold">
+                            <option value="lost">🔴 Немає (Відмова)</option>
+                            <option value="waiting">🟡 Чекає поставки</option>
+                            <option value="replaced">🟢 Запропоновано аналог</option>
+                        </select>
+                    </div>
+                    <div class="mb-1">
+                        <label class="form-label mb-0 fw-bold">Коментар:</label>
+                        <textarea name="note" id="edit_dem_note" class="form-control form-control-sm" rows="2"></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light py-2">
+                    <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Скасувати</button>
+                    <button type="submit" class="btn btn-sm btn-brand fw-bold px-4">💾 Зберегти зміни</button>
                 </div>
             </form>
         </div>
@@ -2062,11 +2373,43 @@ function onAbcMetricChange() {
     renderAbcAnalysis();
 }
 
+function selectAllAbcCountries(selectAll) {
+    document.querySelectorAll('.abc-country-cb').forEach(cb => { cb.checked = selectAll; });
+    renderAbcAnalysis();
+}
+
+function getSelectedAbcCountries() {
+    const checked = [];
+    document.querySelectorAll('.abc-country-cb:checked').forEach(cb => {
+        checked.push(cb.value.toLowerCase().trim());
+    });
+    return checked;
+}
+
+function updateAbcCountryDropdownText(selectedList) {
+    const btnText = document.getElementById('abcCountryDropdownBtnText');
+    if (!btnText) return;
+    const allCbs = document.querySelectorAll('.abc-country-cb');
+    if (selectedList.length === 0 || (allCbs.length > 0 && selectedList.length === allCbs.length)) {
+        btnText.innerText = "Усі країни";
+    } else if (selectedList.length === 1) {
+        const checkedEl = document.querySelector('.abc-country-cb:checked');
+        const label = checkedEl ? document.querySelector(`label[for="${checkedEl.id}"]`) : null;
+        btnText.innerText = label ? label.innerText.trim() : "1 країна";
+    } else {
+        btnText.innerText = `Країни: ${selectedList.length}`;
+    }
+}
+
 function resetAbcFilters() {
     if (document.getElementById('abc-month')) document.getElementById('abc-month').value = '';
     if (document.getElementById('abc-channel')) document.getElementById('abc-channel').value = '';
-    if (document.getElementById('abc-country')) document.getElementById('abc-country').value = '';
+    document.querySelectorAll('.abc-country-cb').forEach(cb => cb.checked = false);
+    updateAbcCountryDropdownText([]);
     if (document.getElementById('abc-buyer-type')) document.getElementById('abc-buyer-type').value = '';
+    if (document.getElementById('abc-interest')) document.getElementById('abc-interest').value = '';
+    if (document.getElementById('abc-stage')) document.getElementById('abc-stage').value = '';
+    if (document.getElementById('abc-brand')) document.getElementById('abc-brand').value = '';
     if (document.getElementById('abc-status')) document.getElementById('abc-status').value = 'active';
     if (document.getElementById('abc-group-filter')) document.getElementById('abc-group-filter').value = '';
     if (document.getElementById('abc-search')) document.getElementById('abc-search').value = '';
@@ -2233,8 +2576,12 @@ function renderAbcAnalysis() {
     const metric = document.getElementById('abc-metric')?.value || 'actual';
     const monthFilter = document.getElementById('abc-month')?.value || '';
     const channelFilter = (document.getElementById('abc-channel')?.value || '').toLowerCase().trim();
-    const countryFilter = (document.getElementById('abc-country')?.value || '').toLowerCase().trim();
+    const selectedAbcCountries = getSelectedAbcCountries();
+    updateAbcCountryDropdownText(selectedAbcCountries);
     const buyerTypeFilter = (document.getElementById('abc-buyer-type')?.value || '').toLowerCase().trim();
+    const interestFilter = (document.getElementById('abc-interest')?.value || '').toLowerCase().trim();
+    const stageFilter = (document.getElementById('abc-stage')?.value || '').toLowerCase().trim();
+    const brandFilter = (document.getElementById('abc-brand')?.value || '').toLowerCase().trim();
     const statusFilter = document.getElementById('abc-status')?.value || 'active';
     const includeZero = document.getElementById('abc-include-zero')?.checked || false;
     const onlyGrowth = document.getElementById('abc-only-growth')?.checked || false;
@@ -2263,8 +2610,11 @@ function renderAbcAnalysis() {
         .filter(c => {
             if (statusFilter === 'active' && c.is_active === false) return false;
             if (statusFilter === 'archived' && c.is_active !== false) return false;
-            if (countryFilter && (c.country || '').toLowerCase().trim() !== countryFilter) return false;
+            if (selectedAbcCountries.length > 0 && !selectedAbcCountries.includes((c.country || '').toLowerCase().trim())) return false;
             if (buyerTypeFilter && (c.buyer_type || 'не вказано').toLowerCase().trim() !== buyerTypeFilter) return false;
+            if (interestFilter && (c.interest_level || 'не опрацьовано').toLowerCase().trim() !== interestFilter) return false;
+            if (stageFilter && (c.deal_stage || 'none').toLowerCase().trim() !== stageFilter) return false;
+            if (brandFilter && !(c.brands || '').toLowerCase().includes(brandFilter)) return false;
             if (channelFilter) {
                 const cChan = (c.acquisition_channel || '').toLowerCase().trim();
                 if (channelFilter === 'none') {
@@ -2540,13 +2890,19 @@ function renderAbcAnalysis() {
 }
 
 function exportAbcExcel() {
+    const selectedCountries = getSelectedAbcCountries();
     const params = new URLSearchParams({
         mode: currentAbcMode,
         metric: document.getElementById('abc-metric')?.value || 'actual',
         month: document.getElementById('abc-month')?.value || '',
         channel: document.getElementById('abc-channel')?.value || '',
-        country: document.getElementById('abc-country')?.value || '',
+        countries: selectedCountries.join(','),
         buyer_type: document.getElementById('abc-buyer-type')?.value || '',
+        interest: document.getElementById('abc-interest')?.value || '',
+        deal_stage: document.getElementById('abc-stage')?.value || '',
+        brand: document.getElementById('abc-brand')?.value || '',
+        group: document.getElementById('abc-group-filter')?.value || '',
+        search: (document.getElementById('abc-search')?.value || '').trim(),
         status: document.getElementById('abc-status')?.value || 'active',
         th_a: document.getElementById('abc-th-a')?.value || '80',
         th_b: document.getElementById('abc-th-b')?.value || '95',
@@ -2555,6 +2911,176 @@ function exportAbcExcel() {
     });
     window.location.href = `/export_abc_excel?${params.toString()}`;
 }
+
+function syncDemandClientId() {
+    const inputVal = document.getElementById('demand_client_search')?.value || '';
+    const datalist = document.getElementById('clients_datalist');
+    let foundId = '';
+    if (datalist) {
+        const options = datalist.getElementsByTagName('option');
+        for (let i = 0; i < options.length; i++) {
+            if (options[i].value === inputVal) {
+                foundId = options[i].getAttribute('data-id') || '';
+                break;
+            }
+        }
+    }
+    const hid = document.getElementById('demand_real_client_id');
+    if (hid) hid.value = foundId;
+}
+
+function updateDemandModalPreview(prefix) {
+    const qty = parseFloat(document.getElementById(`${prefix}_dem_qty`)?.value || '0') || 0;
+    const price = parseFloat(document.getElementById(`${prefix}_dem_price`)?.value || '0') || 0;
+    const total = Math.max(0, qty * price);
+    const el = document.getElementById(`${prefix}_dem_lost_preview`);
+    if (el) {
+        el.innerText = total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+    }
+}
+
+function recomputeDemandKpis() {
+    const rows = document.querySelectorAll('#lost-demand-tbody .demand-row');
+    let totalCnt = 0, totalQty = 0, totalVal = 0;
+    let inCatCnt = 0, inCatVal = 0;
+    let notCatCnt = 0, notCatVal = 0;
+
+    rows.forEach(row => {
+        const qty = parseInt(row.getAttribute('data-qty') || '0', 10) || 0;
+        const val = parseFloat(row.getAttribute('data-lost-value') || '0') || 0;
+        const cat = row.getAttribute('data-catalog') || 'Ні';
+        totalCnt++;
+        totalQty += qty;
+        totalVal += val;
+        if (cat === 'Так') { inCatCnt++; inCatVal += val; }
+        else { notCatCnt++; notCatVal += val; }
+    });
+
+    const fmt = v => v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const setTxt = (id, t) => { const el = document.getElementById(id); if (el) el.innerText = t; };
+    setTxt('demand-kpi-total-val', `${fmt(totalVal)} €`);
+    setTxt('demand-kpi-total-meta', `Записів: ${totalCnt} · ${totalQty} шт.`);
+    setTxt('demand-kpi-in-cat-val', `${fmt(inCatVal)} €`);
+    setTxt('demand-kpi-in-cat-cnt', `Позицій: ${inCatCnt} · Сигнал на склад`);
+    setTxt('demand-kpi-not-cat-val', `${fmt(notCatVal)} €`);
+    setTxt('demand-kpi-not-cat-cnt', `Позицій: ${notCatCnt} · Потенціал розширення`);
+}
+
+function filterLostDemandTable() {
+    const q = (document.getElementById('demand-filter-search')?.value || '').toLowerCase().trim();
+    const cat = document.getElementById('demand-filter-catalog')?.value || '';
+    const st = document.getElementById('demand-filter-status')?.value || '';
+
+    const rows = document.querySelectorAll('#lost-demand-tbody .demand-row');
+    let visCount = 0, visQty = 0, visVal = 0;
+
+    rows.forEach(row => {
+        const rSearch = row.getAttribute('data-search') || '';
+        const rCat = row.getAttribute('data-catalog') || 'Ні';
+        const rSt = row.getAttribute('data-status') || 'lost';
+
+        let ok = true;
+        if (q && !rSearch.includes(q)) ok = false;
+        if (cat && rCat !== cat) ok = false;
+        if (st && rSt !== st) ok = false;
+
+        if (ok) {
+            row.style.display = '';
+            visCount++;
+            visQty += parseInt(row.getAttribute('data-qty') || '0', 10) || 0;
+            visVal += parseFloat(row.getAttribute('data-lost-value') || '0') || 0;
+        } else {
+            row.style.display = 'none';
+        }
+    });
+
+    const fmt = v => v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const cEl = document.getElementById('demand-foot-count');
+    const qEl = document.getElementById('demand-foot-qty');
+    const vEl = document.getElementById('demand-foot-val');
+    if (cEl) cEl.innerText = visCount;
+    if (qEl) qEl.innerText = visQty;
+    if (vEl) vEl.innerText = `${fmt(visVal)} €`;
+}
+
+function resetLostDemandFilters() {
+    if (document.getElementById('demand-filter-search')) document.getElementById('demand-filter-search').value = '';
+    if (document.getElementById('demand-filter-catalog')) document.getElementById('demand-filter-catalog').value = '';
+    if (document.getElementById('demand-filter-status')) document.getElementById('demand-filter-status').value = '';
+    filterLostDemandTable();
+}
+
+function toggleDemandCatalog(demandId, btnEl) {
+    const row = btnEl.closest('tr.demand-row');
+    const currentVal = row?.getAttribute('data-catalog') || 'Ні';
+    const nextVal = currentVal === 'Так' ? 'Ні' : 'Так';
+
+    fetch(`/toggle_lost_demand_catalog/${demandId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ in_mayer_catalog: nextVal })
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            const val = data.in_mayer_catalog;
+            if (row) {
+                row.setAttribute('data-catalog', val);
+                const editBtn = row.querySelector('.btn-edit-demand');
+                if (editBtn) editBtn.setAttribute('data-catalog', val);
+            }
+            if (val === 'Так') {
+                btnEl.className = 'btn btn-xs fw-bold py-0 px-2 btn-success';
+                btnEl.innerText = '✅ Так';
+            } else {
+                btnEl.className = 'btn btn-xs fw-bold py-0 px-2 btn-outline-secondary';
+                btnEl.innerText = '❌ Ні';
+            }
+            recomputeDemandKpis();
+            filterLostDemandTable();
+            const toast = document.getElementById('demand-save-toast');
+            if (toast) {
+                toast.innerText = `✔ Каталог: ${val}`;
+                toast.style.display = 'inline-block';
+                clearTimeout(window._demToastTimer);
+                window._demToastTimer = setTimeout(() => { toast.style.display = 'none'; }, 1800);
+            }
+        } else {
+            alert(data.message || 'Помилка оновлення.');
+        }
+    })
+    .catch(() => alert('Помилка з\'єднання при оновленні.'));
+}
+
+function exportLostDemandExcel() {
+    const params = new URLSearchParams({
+        search: (document.getElementById('demand-filter-search')?.value || '').trim(),
+        in_catalog: document.getElementById('demand-filter-catalog')?.value || '',
+        status: document.getElementById('demand-filter-status')?.value || ''
+    });
+    window.location.href = `/export_lost_demand_excel?${params.toString()}`;
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    const editDemModalEl = document.getElementById('editLostDemandModal');
+    let editDemModal = editDemModalEl ? new bootstrap.Modal(editDemModalEl) : null;
+
+    document.querySelectorAll('.btn-edit-demand').forEach(btn => {
+        btn.addEventListener('click', function() {
+            const id = this.getAttribute('data-id');
+            document.getElementById('editLostDemandForm').action = `/edit_lost_demand/${id}`;
+            document.getElementById('edit_dem_article').value = this.getAttribute('data-article') || '';
+            document.getElementById('edit_dem_title').value = this.getAttribute('data-title') || '';
+            document.getElementById('edit_dem_qty').value = this.getAttribute('data-quantity') || '1';
+            document.getElementById('edit_dem_catalog').value = this.getAttribute('data-catalog') || 'Ні';
+            document.getElementById('edit_dem_price').value = this.getAttribute('data-price') || '0';
+            document.getElementById('edit_dem_status').value = this.getAttribute('data-status') || 'lost';
+            document.getElementById('edit_dem_note').value = this.getAttribute('data-note') || '';
+            updateDemandModalPreview('edit');
+            if (editDemModal) editDemModal.show();
+        });
+    });
+});
 
 window.onload = function() {
     const zeroCb = document.getElementById('abc-include-zero');
