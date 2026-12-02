@@ -1721,6 +1721,185 @@ def export_lost_demand_excel():
         download_name=f'Mayer_CRM_Lost_Demand_{datetime.now().strftime("%Y-%m-%d_%H%M")}.xlsx'
     )
 
+@app.route('/import_lost_demand_excel', methods=['POST'])
+@login_required
+def import_lost_demand_excel():
+    file = request.files.get('excel_file')
+    default_status = request.form.get('default_status', 'lost').strip() or 'lost'
+    skip_duplicates = request.form.get('skip_duplicates') == 'on'
+    create_missing_clients = request.form.get('create_missing_clients') == 'on'
+
+    if default_status not in ('lost', 'waiting', 'replaced'):
+        default_status = 'lost'
+
+    if not file or file.filename == '':
+        return redirect(url_for('index', tab='demand'))
+
+    def clean_val(val):
+        if pd.isna(val):
+            return ''
+        s = str(val).strip()
+        if s.lower() in ('nan', 'nat', 'none'):
+            return ''
+        if s.endswith('.0') and s[:-2].replace('-', '').isdigit():
+            s = s[:-2]
+        return s
+
+    def normalize_client_name(name):
+        s = (name or '').lower().strip()
+        s = re.sub(r'[«»„“”"\'\.,\-_/\\()]+', ' ', s)
+        return re.sub(r'\s+', ' ', s).strip()
+
+    def parse_demand_date(val, fallback_str):
+        s = clean_val(val)
+        if not s:
+            return fallback_str
+        m_iso = re.match(r'^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2})(?::\d{2})?)?$', s)
+        if m_iso:
+            date_part, time_part = m_iso.group(1), m_iso.group(2)
+            if time_part and time_part != '00:00':
+                return f"{date_part} {time_part}"
+            return date_part
+        try:
+            dt = pd.to_datetime(s, dayfirst=True)
+            if pd.isna(dt):
+                return fallback_str
+            return dt.strftime('%Y-%m-%d %H:%M') if (dt.hour or dt.minute) else dt.strftime('%Y-%m-%d')
+        except Exception:
+            return s
+
+    def parse_price_val(val):
+        s = clean_val(val).replace('€', '').replace('EUR', '').replace('eur', '')
+        return parse_float_safe(s, 0.0)
+
+    def map_status(raw_st):
+        st = (raw_st or '').strip().lower()
+        if not st:
+            return default_status
+        if 'очік' in st or 'wait' in st:
+            return 'waiting'
+        if 'аналог' in st or 'замін' in st or 'replac' in st:
+            return 'replaced'
+        if 'відмов' in st or 'немає' in st or 'lost' in st:
+            return 'lost'
+        return default_status
+
+    imported_count = 0
+    skipped_count = 0
+    unmatched_clients = []
+
+    try:
+        df = pd.read_excel(file, dtype=str)
+        col_map = {str(c).strip().lower(): c for c in df.columns}
+
+        def get_col(row, aliases):
+            for alias in aliases:
+                real_col = col_map.get(alias.lower())
+                if real_col is not None:
+                    return clean_val(row.get(real_col, ''))
+            return ''
+
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        # Завантажуємо всіх клієнтів для точного та нормалізованого співставлення
+        cursor.execute("SELECT id, name FROM clients")
+        db_clients = cursor.fetchall()
+        exact_client_map = {}
+        norm_client_map = {}
+        for cid, cname in db_clients:
+            if cname:
+                exact_client_map[cname.strip().lower()] = int(cid)
+                norm_client_map[normalize_client_name(cname)] = int(cid)
+
+        # Завантажуємо існуючі записи для захисту від дублікатів
+        existing_keys = set()
+        if skip_duplicates:
+            cursor.execute("""
+                SELECT COALESCE(created_at, ''), LOWER(COALESCE(article, '')),
+                       COALESCE(quantity, 1), COALESCE(client_id, -1), LOWER(COALESCE(title, ''))
+                FROM lost_demand
+            """)
+            for r in cursor.fetchall():
+                existing_keys.add((r[0], r[1], int(r[2]), int(r[3]), r[4]))
+
+        fallback_date = datetime.now().strftime("%Y-%m-%d")
+        today_str = datetime.now().strftime("%Y-%m-%d")
+
+        for _, row in df.iterrows():
+            article = get_col(row, ['Артикул', 'Артикул / OEM', 'OEM', 'article'])
+            if not article or article.upper() == 'РАЗОМ':
+                continue
+
+            created_at = parse_demand_date(get_col(row, ['Дата', 'created_at']), fallback_date)
+            title = get_col(row, ['Назва / Бренд', 'Назва', 'Бренд', 'title'])
+
+            raw_qty = get_col(row, ['К-сть', 'Кількість', 'quantity'])
+            qty_val = max(1, int(round(parse_float_safe(raw_qty, 1.0))))
+
+            raw_cat = get_col(row, ['Каталог MAYER', 'Наявність в каталозі MAYER', 'in_mayer_catalog']).lower()
+            in_mayer_catalog = 'Так' if raw_cat in ('так', 'yes', 'true', '1', '+', 'да') else 'Ні'
+
+            price_val = parse_price_val(get_col(row, ['Ціна, €', 'Ціна, EUR', 'Ціна', 'price']))
+            lost_val_col = parse_price_val(get_col(row, ['Упущена вигода, €', 'Вартість упущеної вигоди, EUR']))
+            if price_val == 0.0 and lost_val_col > 0 and qty_val > 0:
+                price_val = round(lost_val_col / qty_val, 2)
+
+            status_val = map_status(get_col(row, ['Статус', 'status']))
+            note_val = get_col(row, ['Коментар', 'Примітка', 'note'])
+
+            client_name = get_col(row, ['Клієнт', 'Компанія', 'client'])
+            client_id = None
+            if client_name:
+                client_id = exact_client_map.get(client_name.lower())
+                if client_id is None:
+                    client_id = norm_client_map.get(normalize_client_name(client_name))
+
+                if client_id is None:
+                    if create_missing_clients:
+                        cursor.execute(
+                            """INSERT INTO clients (name, interest_level, deal_stage, mayer_reg, is_active, created_at)
+                               VALUES (%s, 'не опрацьовано', 'none', 'Ні', TRUE, %s)
+                               RETURNING id""",
+                            (client_name, today_str)
+                        )
+                        client_id = int(cursor.fetchone()[0])
+                        exact_client_map[client_name.lower()] = client_id
+                        norm_client_map[normalize_client_name(client_name)] = client_id
+                    else:
+                        if client_name not in unmatched_clients:
+                            unmatched_clients.append(client_name)
+                        prefix = f"Клієнт з файлу: {client_name}"
+                        note_val = f"{prefix} | {note_val}" if note_val else prefix
+
+            dup_key = (created_at, article.lower(), qty_val, client_id if client_id is not None else -1, title.lower())
+            if skip_duplicates and dup_key in existing_keys:
+                skipped_count += 1
+                continue
+
+            cursor.execute(
+                """INSERT INTO lost_demand (client_id, article, title, quantity, status, note, created_at, in_mayer_catalog, price)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                (client_id, article, title, qty_val, status_val, note_val, created_at, in_mayer_catalog, price_val)
+            )
+            existing_keys.add(dup_key)
+            imported_count += 1
+
+        conn.commit()
+        cursor.close()
+        conn.close()
+    except Exception as e:
+        print(f"❌ Помилка імпорту упущеного попиту: {e}")
+        return redirect(url_for('index', tab='demand', ld_error=str(e)))
+
+    return redirect(url_for(
+        'index',
+        tab='demand',
+        ld_imported=imported_count,
+        ld_skipped=skipped_count,
+        ld_unmatched=', '.join(unmatched_clients)
+    ))
+
 @app.route('/send_client_email', methods=['POST'])
 @login_required
 def send_client_email():
