@@ -553,6 +553,14 @@
                 <span class="badge bg-white text-danger font-monospace" id="cli_ld_preview_badge">Упущена вигода: 0.00 €</span>
             </div>
             <div class="card-body p-2 bg-light" style="font-size: 0.85rem;">
+                <datalist id="client_ld_brands_list">
+                    <option value="Vaderstad"></option>
+                    <option value="Horsch"></option>
+                    <option value="Pottinger"></option>
+                    <option value="Gaspardo"></option>
+                    <option value="Kverneland"></option>
+                    <option value="Bednar"></option>
+                </datalist>
                 <form action="/add_lost_demand" method="POST">
                     <input type="hidden" name="client_id" value="{{ client.id }}">
                     <div class="row g-2">
@@ -560,26 +568,40 @@
                             <input type="text" name="article" class="form-control form-control-sm fw-bold text-danger" placeholder="Артикул / OEM *" required>
                         </div>
                         <div class="col-md-5">
-                            <input type="text" name="title" class="form-control form-control-sm" placeholder="Назва / Бренд (напр: Кільце Väderstad)">
+                            <input type="text" name="title" id="cli_ld_title" list="client_ld_brands_list" class="form-control form-control-sm" placeholder="Назва / Бренд (оберіть або впишіть)" autocomplete="off">
+                            <div class="d-flex flex-wrap gap-1 mt-1">
+                                {% for br in ['Vaderstad', 'Horsch', 'Pottinger', 'Gaspardo', 'Kverneland', 'Bednar'] %}
+                                <button type="button" class="btn btn-outline-secondary py-0 px-1.5" style="font-size: 0.68rem; line-height: 1.35;" onclick="pickLostDemandBrand('cli_ld_title', '{{ br }}')">{{ br }}</button>
+                                {% endfor %}
+                            </div>
                         </div>
                         <div class="col-md-3">
                             <input type="number" name="quantity" id="cli_ld_qty" class="form-control form-control-sm fw-bold text-center" value="1" min="1" placeholder="К-сть" oninput="updateClientLostDemandPreview()">
                         </div>
                         <div class="col-md-4">
-                            <select name="in_mayer_catalog" class="form-select form-select-sm fw-bold" title="Наявність в каталозі MAYER">
+                            <select name="in_mayer_catalog" id="cli_ld_catalog" class="form-select form-select-sm fw-bold" title="Наявність в каталозі MAYER" onchange="toggleClientWarehouseField('cli_ld_catalog', 'cli_ld_warehouse_box', 'cli_ld_warehouse')">
                                 <option value="Ні" selected>❌ Каталог MAYER: Ні</option>
                                 <option value="Так">✅ Каталог MAYER: Так</option>
                             </select>
+                            <div id="cli_ld_warehouse_box" class="mt-1" style="display: none;">
+                                <select name="warehouse_ukraine" id="cli_ld_warehouse" class="form-select form-select-sm fw-bold border-primary text-primary" title="Наявність на складі в Україні">
+                                    <option value="Ні" selected>🇺🇦 Склад Україна: Ні</option>
+                                    <option value="Так">🇺🇦 Склад Україна: Так</option>
+                                </select>
+                            </div>
                         </div>
                         <div class="col-md-4">
                             <input type="number" step="0.01" min="0" name="price" id="cli_ld_price" class="form-control form-control-sm fw-bold" placeholder="Ціна за 1 шт., €" oninput="updateClientLostDemandPreview()">
                         </div>
                         <div class="col-md-4">
-                            <select name="status" class="form-select form-select-sm fw-bold">
-                                <option value="lost" selected>🔴 Немає (Відмова)</option>
-                                <option value="waiting">🟡 Чекає поставки</option>
-                                <option value="replaced">🟢 Запропоновано аналог</option>
+                            <select name="price_source" id="cli_ld_price_source" class="form-select form-select-sm fw-semibold" title="Джерело ціни" onchange="togglePriceSourceCustom(this, 'cli_ld_price_source_custom')">
+                                <option value="" selected>🏷️ Джерело ціни...</option>
+                                <option value="MAYER PRO">MAYER PRO</option>
+                                <option value="Granit Parts">Granit Parts</option>
+                                <option value="Kramp">Kramp</option>
+                                <option value="__custom__">✏️ Вручну...</option>
                             </select>
+                            <input type="text" name="price_source_custom" id="cli_ld_price_source_custom" class="form-control form-control-sm mt-1" style="display: none;" placeholder="Впишіть джерело ціни...">
                         </div>
                         <div class="col-12">
                             <input type="text" name="note" class="form-control form-control-sm" placeholder="Коментар (напр: запропонував аналог 428311 за 160€)">
@@ -593,14 +615,23 @@
                     <div class="fw-bold text-muted mb-1" style="font-size:0.78rem;">Зафіксовані дефіцитні позиції даного клієнта:</div>
                     <ul class="list-group list-group-flush" style="font-size:0.8rem;">
                         {% for item in client_lost_demand %}
+                        {% set is_custom_src = item.price_source and item.price_source not in ['MAYER PRO', 'Granit Parts', 'Kramp'] %}
                         <li class="list-group-item p-1.5">
                             <div class="d-flex justify-content-between align-items-start gap-2">
                                 <div>
                                     <strong class="text-danger">{{ item.article }}</strong> — {{ item.title or '' }} (<strong>{{ item.quantity }} шт.</strong>)
                                     {% if item.in_mayer_catalog == 'Так' %}
                                         <span class="badge bg-success-subtle text-success border border-success-subtle" style="font-size: 0.68rem;">✅ MAYER: Так</span>
+                                        {% if item.warehouse_ukraine == 'Так' %}
+                                            <span class="badge bg-primary-subtle text-primary border border-primary-subtle" style="font-size: 0.68rem;">🇺🇦 Склад UA: Так</span>
+                                        {% else %}
+                                            <span class="badge bg-light text-muted border" style="font-size: 0.68rem;">🇺🇦 Склад UA: Ні</span>
+                                        {% endif %}
                                     {% else %}
                                         <span class="badge bg-light text-muted border" style="font-size: 0.68rem;">❌ MAYER: Ні</span>
+                                    {% endif %}
+                                    {% if item.price_source %}
+                                        <span class="badge bg-warning-subtle text-dark border border-warning-subtle" style="font-size: 0.68rem;">🏷️ {{ item.price_source }}</span>
                                     {% endif %}
                                     <div class="small text-dark mt-0.5">
                                         Ціна: <strong class="font-monospace">{{ "{:,.2f}".format(item.price or 0) }} €</strong> ·
@@ -622,23 +653,34 @@
                                     <input type="hidden" name="redirect_to" value="client">
                                     <div class="row g-1 mb-1">
                                         <div class="col-4"><input type="text" name="article" class="form-control form-control-sm fw-bold" value="{{ item.article }}" required></div>
-                                        <div class="col-5"><input type="text" name="title" class="form-control form-control-sm" value="{{ item.title or '' }}" placeholder="Назва"></div>
+                                        <div class="col-5">
+                                            <input type="text" name="title" id="edit-ld-title-{{ item.id }}" list="client_ld_brands_list" class="form-control form-control-sm" value="{{ item.title or '' }}" placeholder="Назва / Бренд" autocomplete="off">
+                                        </div>
                                         <div class="col-3"><input type="number" name="quantity" class="form-control form-control-sm text-center" value="{{ item.quantity }}" min="1" required></div>
                                     </div>
                                     <div class="row g-1 mb-1">
                                         <div class="col-4">
-                                            <select name="in_mayer_catalog" class="form-select form-select-sm">
+                                            <select name="in_mayer_catalog" id="edit-ld-cat-{{ item.id }}" class="form-select form-select-sm" onchange="toggleClientWarehouseField('edit-ld-cat-{{ item.id }}', 'edit-ld-wh-box-{{ item.id }}', 'edit-ld-wh-{{ item.id }}')">
                                                 <option value="Ні" {% if item.in_mayer_catalog != 'Так' %}selected{% endif %}>❌ MAYER: Ні</option>
                                                 <option value="Так" {% if item.in_mayer_catalog == 'Так' %}selected{% endif %}>✅ MAYER: Так</option>
                                             </select>
+                                            <div id="edit-ld-wh-box-{{ item.id }}" class="mt-1" style="display: {% if item.in_mayer_catalog == 'Так' %}block{% else %}none{% endif %};">
+                                                <select name="warehouse_ukraine" id="edit-ld-wh-{{ item.id }}" class="form-select form-select-sm border-primary text-primary fw-semibold">
+                                                    <option value="Ні" {% if item.warehouse_ukraine != 'Так' %}selected{% endif %}>🇺🇦 Склад UA: Ні</option>
+                                                    <option value="Так" {% if item.warehouse_ukraine == 'Так' %}selected{% endif %}>🇺🇦 Склад UA: Так</option>
+                                                </select>
+                                            </div>
                                         </div>
                                         <div class="col-4"><input type="number" step="0.01" min="0" name="price" class="form-control form-control-sm" value="{{ item.price or 0 }}" placeholder="Ціна €"></div>
                                         <div class="col-4">
-                                            <select name="status" class="form-select form-select-sm">
-                                                <option value="lost" {% if item.status == 'lost' %}selected{% endif %}>🔴 Відмова</option>
-                                                <option value="waiting" {% if item.status == 'waiting' %}selected{% endif %}>🟡 Очікує</option>
-                                                <option value="replaced" {% if item.status == 'replaced' %}selected{% endif %}>🟢 Аналог</option>
+                                            <select name="price_source" class="form-select form-select-sm" onchange="togglePriceSourceCustom(this, 'edit-ld-ps-custom-{{ item.id }}')">
+                                                <option value="" {% if not item.price_source %}selected{% endif %}>🏷️ Джерело...</option>
+                                                <option value="MAYER PRO" {% if item.price_source == 'MAYER PRO' %}selected{% endif %}>MAYER PRO</option>
+                                                <option value="Granit Parts" {% if item.price_source == 'Granit Parts' %}selected{% endif %}>Granit Parts</option>
+                                                <option value="Kramp" {% if item.price_source == 'Kramp' %}selected{% endif %}>Kramp</option>
+                                                <option value="__custom__" {% if is_custom_src %}selected{% endif %}>✏️ Вручну...</option>
                                             </select>
+                                            <input type="text" name="price_source_custom" id="edit-ld-ps-custom-{{ item.id }}" class="form-control form-control-sm mt-1" value="{{ item.price_source if is_custom_src else '' }}" style="display: {% if is_custom_src %}block{% else %}none{% endif %};" placeholder="Джерело вручну...">
                                         </div>
                                     </div>
                                     <input type="text" name="note" class="form-control form-control-sm mb-1" value="{{ item.note or '' }}" placeholder="Коментар">
@@ -963,6 +1005,47 @@
     let wYear = new Date().getFullYear();
     let wMonth = new Date().getMonth();
     const wMonthNames = ["Січень", "Лютий", "Березень", "Квітень", "Травень", "Червень", "Липень", "Серпень", "Вересень", "Жовтень", "Листопад", "Грудень"];
+
+    const LOST_DEMAND_BRANDS = ['Vaderstad', 'Horsch', 'Pottinger', 'Gaspardo', 'Kverneland', 'Bednar'];
+
+    function pickLostDemandBrand(inputId, brandName) {
+        const input = document.getElementById(inputId);
+        if (!input) return;
+        const cur = (input.value || '').trim();
+        if (!cur) {
+            input.value = brandName;
+        } else if (LOST_DEMAND_BRANDS.some(b => b.toLowerCase() === cur.toLowerCase())) {
+            input.value = brandName;
+        } else if (!cur.toLowerCase().includes(brandName.toLowerCase())) {
+            input.value = cur + ' ' + brandName;
+        }
+        input.focus();
+    }
+
+    function toggleClientWarehouseField(catSelectId, boxId, whSelectId) {
+        const catSel = document.getElementById(catSelectId);
+        const box = document.getElementById(boxId);
+        const whSel = document.getElementById(whSelectId);
+        if (!catSel || !box) return;
+        if (catSel.value === 'Так') {
+            box.style.display = 'block';
+        } else {
+            box.style.display = 'none';
+            if (whSel) whSel.value = 'Ні';
+        }
+    }
+
+    function togglePriceSourceCustom(selectEl, customInputId) {
+        const customInput = document.getElementById(customInputId);
+        if (!customInput) return;
+        if (selectEl.value === '__custom__') {
+            customInput.style.display = 'block';
+            customInput.focus();
+        } else {
+            customInput.style.display = 'none';
+            customInput.value = '';
+        }
+    }
 
     function updateClientLostDemandPreview() {
         const qty = parseFloat(document.getElementById('cli_ld_qty')?.value || '0') || 0;
