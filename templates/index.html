@@ -675,14 +675,14 @@
 
             <!-- ТАБЛИЦЯ ЖУРНАЛУ НА ВСЮ ШИРИНУ -->
             <div class="table-responsive" style="max-height: 67vh; overflow-y: auto;">
-                <table class="table table-sm table-hover align-middle mb-0" id="lostDemandTable">
+                <table class="table table-sm table-hover align-middle mb-0 w-100" id="lostDemandTable">
                     <thead class="position-sticky top-0" style="z-index: 4;">
                         <tr>
                             <th>Дата</th>
                             <th>Артикул</th>
-                            <th>Бренд / Назва</th>
+                            <th>Бренд</th>
                             <th class="text-center">К-сть</th>
-                            <th class="text-center" title="Наявність в каталозі MAYER (клікніть для перемикання)">Каталог MAYER</th>
+                            <th class="text-center" title="Наявність в каталозі MAYER (клікніть для перемикання)">MAYER</th>
                             <th class="text-center" title="Наявність на складі в Україні (доступно коли Каталог MAYER = Так)">Склад UA</th>
                             <th class="text-end">Ціна, €</th>
                             <th class="text-center">Джерело ціни</th>
@@ -707,20 +707,20 @@
                             data-qty="{{ dem.quantity or 0 }}"
                             data-price="{{ dem.price or 0 }}"
                             data-lost-value="{{ dem.lost_value or 0 }}">
-                            <td class="font-monospace text-muted text-nowrap" style="font-size: 0.74rem; line-height: 1.15;">
+                            <td class="font-monospace text-muted text-nowrap" style="font-size: 0.72rem; line-height: 1.15;">
                                 <div>{{ dt_parts[0] }}</div>
-                                {% if dt_parts|length > 1 %}<div class="text-black-50" style="font-size: 0.67rem;">{{ dt_parts[1] }}</div>{% endif %}
+                                {% if dt_parts|length > 1 %}<div class="text-black-50" style="font-size: 0.65rem;">{{ dt_parts[1] }}</div>{% endif %}
                             </td>
                             <td class="text-nowrap"><strong class="text-danger font-monospace">{{ dem.article }}</strong></td>
                             <td>
-                                <span class="d-inline-block text-truncate align-middle fw-medium text-dark" style="max-width: 145px;" title="{{ dem.title or '' }}">{{ dem.title or '—' }}</span>
+                                <span class="d-inline-block text-truncate align-middle fw-medium text-dark" style="max-width: 105px;" title="{{ dem.title or '' }}">{{ dem.title or '—' }}</span>
                             </td>
                             <td class="fw-bold text-center text-nowrap">{{ dem.quantity }}</td>
                             <td class="text-center text-nowrap">
                                 <button type="button"
                                         class="btn demand-toggle-btn fw-bold {% if dem.in_mayer_catalog == 'Так' %}btn-success{% else %}btn-outline-secondary{% endif %}"
                                         onclick="toggleDemandCatalog({{ dem.id }}, this)"
-                                        title="Клікніть, щоб перемкнути Так / Ні">
+                                        title="Каталог MAYER — клікніть, щоб перемкнути Так / Ні">
                                     {% if dem.in_mayer_catalog == 'Так' %}✅ Так{% else %}❌ Ні{% endif %}
                                 </button>
                             </td>
@@ -729,7 +729,7 @@
                                 <button type="button"
                                         class="btn demand-toggle-btn fw-bold {% if dem.warehouse_ukraine == 'Так' %}btn-primary{% else %}btn-outline-secondary{% endif %}"
                                         onclick="toggleDemandWarehouse({{ dem.id }}, this)"
-                                        title="Клікніть, щоб перемкнути наявність на складі в Україні">
+                                        title="Склад Україна — клікніть, щоб перемкнути Так / Ні">
                                     {% if dem.warehouse_ukraine == 'Так' %}✅ Так{% else %}❌ Ні{% endif %}
                                 </button>
                                 {% else %}
@@ -741,7 +741,7 @@
                             </td>
                             <td class="text-center">
                                 <select class="form-select form-select-sm demand-inline-select demand-price-source-select fw-semibold"
-                                        style="width: 124px;"
+                                        style="width: 108px;"
                                         data-prev-value="{{ dem.price_source or '' }}"
                                         onchange="onInlinePriceSourceChange({{ dem.id }}, this)"
                                         title="Оберіть джерело ціни або введіть вручну">
@@ -757,13 +757,13 @@
                             </td>
                             <td class="text-center">
                                 <select class="form-select form-select-sm demand-inline-select demand-manufacturer-select fw-semibold {% if dem.manufacturer_type == 'Оригінал' %}border-info text-primary{% elif dem.manufacturer_type == 'Замінник' %}border-secondary text-dark{% endif %}"
-                                        style="width: 108px;"
+                                        style="width: 90px;"
                                         data-prev-value="{{ dem.manufacturer_type or '' }}"
                                         onchange="onInlineManufacturerChange({{ dem.id }}, this)"
                                         title="Оригінал чи Замінник">
                                     <option value="" {% if not dem.manufacturer_type %}selected{% endif %}>—</option>
-                                    <option value="Оригінал" {% if dem.manufacturer_type == 'Оригінал' %}selected{% endif %}>⭐ Оригінал</option>
-                                    <option value="Замінник" {% if dem.manufacturer_type == 'Замінник' %}selected{% endif %}>⚙️ Замінник</option>
+                                    <option value="Оригінал" {% if dem.manufacturer_type == 'Оригінал' %}selected{% endif %}>Оригінал</option>
+                                    <option value="Замінник" {% if dem.manufacturer_type == 'Замінник' %}selected{% endif %}>Замінник</option>
                                 </select>
                             </td>
                             <td class="text-end fw-bold font-monospace text-nowrap {% if dem.lost_value and dem.lost_value > 0 %}text-danger{% else %}text-muted{% endif %}">
@@ -771,7 +771,7 @@
                             </td>
                             <td class="demand-client-cell">
                                 {% if dem.client_id %}
-                                <a href="/client/{{ dem.client_id }}" class="fw-semibold text-decoration-none d-inline-block text-truncate align-middle" style="max-width: 175px;" title="{{ dem.client_name }}">
+                                <a href="/client/{{ dem.client_id }}" class="fw-semibold text-decoration-none d-inline-block text-truncate align-middle" style="max-width: 135px;" title="{{ dem.client_name }}">
                                     <i class="bi bi-building text-primary"></i> {{ dem.client_name }}
                                 </a>
                                 {% else %}
@@ -779,12 +779,12 @@
                                 {% endif %}
                             </td>
                             <td>
-                                <span class="d-inline-block text-truncate align-middle text-secondary small" style="max-width: 155px;" title="{{ dem.note or '' }}">{{ dem.note or '—' }}</span>
+                                <span class="d-inline-block text-truncate align-middle text-secondary small" style="max-width: 115px;" title="{{ dem.note or '' }}">{{ dem.note or '—' }}</span>
                             </td>
                             <td class="text-center text-nowrap">
-                                <div class="d-inline-flex gap-1">
+                                <div class="d-inline-flex align-items-center" style="gap: 3px;">
                                     <button type="button"
-                                            class="btn btn-xs btn-outline-primary py-0 px-1.5 btn-edit-demand"
+                                            class="btn btn-outline-primary demand-action-btn btn-edit-demand"
                                             data-id="{{ dem.id }}"
                                             data-article="{{ dem.article or '' }}"
                                             data-title="{{ dem.title or '' }}"
@@ -797,7 +797,7 @@
                                             data-note="{{ dem.note or '' }}"
                                             title="Редагувати запис">✏️</button>
                                     <form action="/delete_lost_demand/{{ dem.id }}" method="POST" class="m-0" onsubmit="return confirm('Видалити запис?');">
-                                        <button type="submit" class="btn btn-xs btn-outline-danger py-0 px-1.5" title="Видалити">🗑️</button>
+                                        <button type="submit" class="btn btn-outline-danger demand-action-btn" title="Видалити">🗑️</button>
                                     </form>
                                 </div>
                             </td>
@@ -1999,38 +1999,46 @@
     }
 
     #lostDemandTable {
-        font-size: 0.8rem;
+        font-size: 0.79rem;
     }
     #lostDemandTable thead th {
         white-space: nowrap;
-        font-size: 0.71rem;
+        font-size: 0.69rem;
         text-transform: uppercase;
-        letter-spacing: 0.3px;
+        letter-spacing: 0.25px;
         color: #475569;
         background-color: #f1f5f9 !important;
         border-bottom: 2px solid #cbd5e1;
-        padding: 0.45rem 0.45rem !important;
+        padding: 0.42rem 0.32rem !important;
     }
     #lostDemandTable tbody td {
-        padding: 0.34rem 0.45rem !important;
+        padding: 0.3rem 0.32rem !important;
         vertical-align: middle;
     }
     #lostDemandTable tfoot td {
-        padding: 0.45rem 0.45rem !important;
+        padding: 0.42rem 0.32rem !important;
     }
     .demand-inline-select {
-        font-size: 0.75rem !important;
-        padding: 0.14rem 1.45rem 0.14rem 0.42rem !important;
-        height: 26px !important;
+        font-size: 0.73rem !important;
+        padding: 0.12rem 1.35rem 0.12rem 0.35rem !important;
+        height: 25px !important;
         line-height: 1.2 !important;
         margin: 0 auto;
+        background-position: right 0.35rem center !important;
+        background-size: 10px 8px !important;
     }
     .demand-toggle-btn {
-        font-size: 0.72rem !important;
-        padding: 0.14rem 0.45rem !important;
+        font-size: 0.71rem !important;
+        padding: 0.12rem 0.38rem !important;
         line-height: 1.25 !important;
-        min-width: 56px;
+        min-width: 52px;
         white-space: nowrap;
+    }
+    .demand-action-btn {
+        padding: 0.12rem 0.34rem !important;
+        font-size: 0.74rem !important;
+        line-height: 1.2 !important;
+        min-width: 26px;
     }
 
     .notebook-sheet {
