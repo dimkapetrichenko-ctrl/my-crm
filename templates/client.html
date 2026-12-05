@@ -611,6 +611,19 @@
                             </select>
                         </div>
                         <div class="col-md-8">
+                            <select name="part_group" id="cli_ld_part_group" class="form-select form-select-sm fw-semibold" title="Група запчастин" onchange="togglePriceSourceCustom(this, 'cli_ld_part_group_custom')">
+                                <option value="" selected>📂 Група запчастин...</option>
+                                {% for pg in part_groups_presets %}
+                                <option value="{{ pg }}">{{ pg }}</option>
+                                {% endfor %}
+                                <option value="__custom__">✏️ Інша група (вручну)...</option>
+                            </select>
+                            <input type="text" name="part_group_custom" id="cli_ld_part_group_custom" class="form-control form-control-sm mt-1" style="display: none;" placeholder="Впишіть групу запчастин вручну...">
+                        </div>
+                        <div class="col-md-6">
+                            <input type="text" name="machine_model_part_type" class="form-control form-control-sm" placeholder="🚜 Моделі техніки та тип деталі (напр: Bednar Atlas — ступиця диска)">
+                        </div>
+                        <div class="col-md-6">
                             <input type="text" name="note" class="form-control form-control-sm" placeholder="Коментар (напр: запропонував аналог 428311 за 160€)">
                         </div>
                     </div>
@@ -623,6 +636,7 @@
                     <ul class="list-group list-group-flush" style="font-size:0.8rem;">
                         {% for item in client_lost_demand %}
                         {% set is_custom_src = item.price_source and item.price_source not in ['MAYER PRO', 'Granit Parts', 'Kramp'] %}
+                        {% set is_custom_grp = item.part_group and item.part_group not in part_groups_presets %}
                         <li class="list-group-item p-1.5">
                             <div class="d-flex justify-content-between align-items-start gap-2">
                                 <div>
@@ -644,6 +658,12 @@
                                         <span class="badge bg-info-subtle text-dark border border-info-subtle" style="font-size: 0.68rem;">⭐ Оригінал</span>
                                     {% elif item.manufacturer_type == 'Замінник' %}
                                         <span class="badge bg-secondary-subtle text-dark border border-secondary-subtle" style="font-size: 0.68rem;">⚙️ Замінник</span>
+                                    {% endif %}
+                                    {% if item.part_group %}
+                                        <span class="badge bg-light text-dark border border-secondary-subtle" style="font-size: 0.68rem;">📂 {{ item.part_group }}</span>
+                                    {% endif %}
+                                    {% if item.machine_model_part_type %}
+                                        <div class="small text-primary-emphasis mt-0.5">🚜 {{ item.machine_model_part_type }}</div>
                                     {% endif %}
                                     <div class="small text-dark mt-0.5">
                                         Ціна: <strong class="font-monospace">{{ "{:,.2f}".format(item.price or 0) }} €</strong> ·
@@ -704,6 +724,21 @@
                                             </select>
                                         </div>
                                         <div class="col-8">
+                                            <select name="part_group" class="form-select form-select-sm fw-semibold" onchange="togglePriceSourceCustom(this, 'edit-ld-pg-custom-{{ item.id }}')">
+                                                <option value="" {% if not item.part_group %}selected{% endif %}>📂 Група запчастин...</option>
+                                                {% for pg in part_groups_presets %}
+                                                <option value="{{ pg }}" {% if item.part_group == pg %}selected{% endif %}>{{ pg }}</option>
+                                                {% endfor %}
+                                                <option value="__custom__" {% if is_custom_grp %}selected{% endif %}>✏️ Інша група (вручну)...</option>
+                                            </select>
+                                            <input type="text" name="part_group_custom" id="edit-ld-pg-custom-{{ item.id }}" class="form-control form-control-sm mt-1" value="{{ item.part_group if is_custom_grp else '' }}" style="display: {% if is_custom_grp %}block{% else %}none{% endif %};" placeholder="Група запчастин вручну...">
+                                        </div>
+                                    </div>
+                                    <div class="row g-1 mb-1">
+                                        <div class="col-7">
+                                            <input type="text" name="machine_model_part_type" class="form-control form-control-sm" value="{{ item.machine_model_part_type or '' }}" placeholder="🚜 Моделі техніки та тип деталі">
+                                        </div>
+                                        <div class="col-5">
                                             <input type="text" name="note" class="form-control form-control-sm" value="{{ item.note or '' }}" placeholder="Коментар">
                                         </div>
                                     </div>
