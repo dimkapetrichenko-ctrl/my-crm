@@ -554,8 +554,7 @@
 <div id="window-demand-win" class="crm-window" style="display: none;">
     {% if request.args.get('ld_imported') is not none %}
     <div class="alert alert-success alert-dismissible fade show py-2 px-3 mb-2 small shadow-xs" role="alert">
-        ✅ <strong>Імпорт завершено:</strong> додано <strong>{{ request.args.get('ld_imported') }}</strong> записів
-        {% if request.args.get('ld_skipped', '0') != '0' %}(пропущено дублікатів: <strong>{{ request.args.get('ld_skipped') }}</strong>){% endif %}.
+        ✅ <strong>Імпорт завершено:</strong> додано <strong>{{ request.args.get('ld_imported') }}</strong> записів{% if request.args.get('ld_updated', '0') != '0' %}, оновлено існуючих: <strong>{{ request.args.get('ld_updated') }}</strong>{% endif %}{% if request.args.get('ld_skipped', '0') != '0' %}, пропущено дублікатів: <strong>{{ request.args.get('ld_skipped') }}</strong>{% endif %}.
         {% if request.args.get('ld_unmatched') %}
             <br>⚠️ <strong>Не знайдено в базі клієнтів</strong> (збережено без прив'язки, назву додано в коментар): <em>{{ request.args.get('ld_unmatched') }}</em>
         {% endif %}
@@ -640,21 +639,21 @@
         <!-- ПІДВКЛАДКА 1: ЖУРНАЛ ЗАПИТІВ (100% ШИРИНИ) -->
         <div id="demand-subtab-journal">
             <!-- ОДНОРЯДКОВА ПАНЕЛЬ ФІЛЬТРІВ -->
-            <div class="px-3 py-2 bg-light border-bottom d-flex flex-wrap align-items-center gap-2">
-                <div class="flex-grow-1" style="min-width: 190px; max-width: 280px;">
-                    <input type="text" id="demand-filter-search" class="form-control form-control-sm" placeholder="🔍 Артикул, бренд, клієнт, коментар..." onkeyup="filterLostDemandTable()">
+            <div class="px-3 py-1.5 bg-light border-bottom d-flex flex-wrap align-items-center gap-1.5">
+                <div class="flex-grow-1" style="min-width: 170px; max-width: 245px;">
+                    <input type="text" id="demand-filter-search" class="form-control form-control-sm" placeholder="🔍 Артикул, бренд, модель, клієнт..." onkeyup="filterLostDemandTable()">
                 </div>
-                <select id="demand-filter-catalog" class="form-select form-select-sm fw-semibold" style="width: auto; min-width: 145px;" onchange="filterLostDemandTable()">
+                <select id="demand-filter-catalog" class="form-select form-select-sm fw-semibold" style="width: auto; max-width: 140px;" onchange="filterLostDemandTable()">
                     <option value="">Каталог MAYER: Усі</option>
                     <option value="Так">✅ Каталог: Так</option>
                     <option value="Ні">❌ Каталог: Ні</option>
                 </select>
-                <select id="demand-filter-warehouse" class="form-select form-select-sm fw-semibold" style="width: auto; min-width: 130px;" onchange="filterLostDemandTable()">
+                <select id="demand-filter-warehouse" class="form-select form-select-sm fw-semibold" style="width: auto; max-width: 125px;" onchange="filterLostDemandTable()">
                     <option value="">Склад UA: Усі</option>
                     <option value="Так">🇺🇦 Склад UA: Так</option>
                     <option value="Ні">🇺🇦 Склад UA: Ні</option>
                 </select>
-                <select id="demand-filter-price-source" class="form-select form-select-sm fw-semibold" style="width: auto; min-width: 150px;" onchange="filterLostDemandTable()">
+                <select id="demand-filter-price-source" class="form-select form-select-sm fw-semibold" style="width: auto; max-width: 140px;" onchange="filterLostDemandTable()">
                     <option value="">Джерело ціни: Усі</option>
                     <option value="MAYER PRO">MAYER PRO</option>
                     <option value="Granit Parts">Granit Parts</option>
@@ -662,13 +661,21 @@
                     <option value="__custom__">✏️ Інше (вручну)</option>
                     <option value="__none__">⚪ Не вказано</option>
                 </select>
-                <select id="demand-filter-manufacturer" class="form-select form-select-sm fw-semibold" style="width: auto; min-width: 135px;" onchange="filterLostDemandTable()">
+                <select id="demand-filter-manufacturer" class="form-select form-select-sm fw-semibold" style="width: auto; max-width: 125px;" onchange="filterLostDemandTable()">
                     <option value="">Виробник: Усі</option>
                     <option value="Оригінал">⭐ Оригінал</option>
                     <option value="Замінник">⚙️ Замінник</option>
                     <option value="__none__">⚪ Не вказано</option>
                 </select>
-                <button type="button" class="btn btn-sm btn-outline-secondary fw-semibold ms-auto px-2.5" onclick="resetLostDemandFilters()" title="Скинути всі фільтри">
+                <select id="demand-filter-part-group" class="form-select form-select-sm fw-semibold" style="width: auto; max-width: 195px;" onchange="filterLostDemandTable()">
+                    <option value="">📂 Група запчастин: Усі</option>
+                    {% for pg in part_groups_presets %}
+                    <option value="{{ pg }}">{{ pg }}</option>
+                    {% endfor %}
+                    <option value="__custom__">✏️ Інша (вручну)</option>
+                    <option value="__none__">⚪ Не вказано</option>
+                </select>
+                <button type="button" class="btn btn-sm btn-outline-secondary fw-semibold ms-auto px-2" onclick="resetLostDemandFilters()" title="Скинути всі фільтри">
                     <i class="bi bi-arrow-counterclockwise"></i> Скинути
                 </button>
             </div>
@@ -685,35 +692,40 @@
                             <th class="text-center" title="Наявність в каталозі MAYER (клікніть для перемикання)">MAYER</th>
                             <th class="text-center" title="Наявність на складі в Україні (доступно коли Каталог MAYER = Так)">Склад UA</th>
                             <th class="text-end">Ціна, €</th>
-                            <th class="text-center">Джерело ціни</th>
+                            <th class="text-center">Джерело</th>
                             <th class="text-center">Виробник</th>
                             <th class="text-end">Вигода, €</th>
                             <th>Клієнт</th>
+                            <th>Група запчастин</th>
+                            <th title="Клікніть по комірці, щоб швидко редагувати">Моделі / Тип деталі</th>
                             <th>Коментар</th>
-                            <th class="text-center">Дія</th>
+                            <th class="text-center demand-sticky-action-th">Дія</th>
                         </tr>
                     </thead>
                     <tbody id="lost-demand-tbody">
                         {% for dem in lost_demand_list %}
                         {% set is_custom_ps = dem.price_source and dem.price_source not in ['MAYER PRO', 'Granit Parts', 'Kramp'] %}
+                        {% set is_custom_pg = dem.part_group and dem.part_group not in part_groups_presets %}
                         {% set dt_parts = (dem.created_at or '').split(' ') %}
                         <tr class="demand-row"
                             data-id="{{ dem.id }}"
-                            data-search="{{ (dem.article or '')|lower }} {{ (dem.title or '')|lower }} {{ (dem.client_name or '')|lower }} {{ (dem.note or '')|lower }} {{ (dem.price_source or '')|lower }} {{ (dem.manufacturer_type or '')|lower }}"
+                            data-search="{{ (dem.article or '')|lower }} {{ (dem.title or '')|lower }} {{ (dem.client_name or '')|lower }} {{ (dem.note or '')|lower }} {{ (dem.price_source or '')|lower }} {{ (dem.manufacturer_type or '')|lower }} {{ (dem.part_group or '')|lower }} {{ (dem.machine_model_part_type or '')|lower }}"
                             data-catalog="{{ dem.in_mayer_catalog or 'Ні' }}"
                             data-warehouse="{{ dem.warehouse_ukraine if dem.in_mayer_catalog == 'Так' else '' }}"
                             data-price-source="{{ dem.price_source or '' }}"
                             data-manufacturer="{{ dem.manufacturer_type or '' }}"
+                            data-part-group="{{ dem.part_group or '' }}"
+                            data-machine-model="{{ dem.machine_model_part_type or '' }}"
                             data-qty="{{ dem.quantity or 0 }}"
                             data-price="{{ dem.price or 0 }}"
                             data-lost-value="{{ dem.lost_value or 0 }}">
-                            <td class="font-monospace text-muted text-nowrap" style="font-size: 0.72rem; line-height: 1.15;">
+                            <td class="font-monospace text-muted text-nowrap" style="font-size: 0.69rem; line-height: 1.12;">
                                 <div>{{ dt_parts[0] }}</div>
-                                {% if dt_parts|length > 1 %}<div class="text-black-50" style="font-size: 0.65rem;">{{ dt_parts[1] }}</div>{% endif %}
+                                {% if dt_parts|length > 1 %}<div class="text-black-50" style="font-size: 0.63rem;">{{ dt_parts[1] }}</div>{% endif %}
                             </td>
                             <td class="text-nowrap"><strong class="text-danger font-monospace">{{ dem.article }}</strong></td>
                             <td>
-                                <span class="d-inline-block text-truncate align-middle fw-medium text-dark" style="max-width: 105px;" title="{{ dem.title or '' }}">{{ dem.title or '—' }}</span>
+                                <span class="d-inline-block text-truncate align-middle fw-medium text-dark" style="max-width: 78px;" title="{{ dem.title or '' }}">{{ dem.title or '—' }}</span>
                             </td>
                             <td class="fw-bold text-center text-nowrap">{{ dem.quantity }}</td>
                             <td class="text-center text-nowrap">
@@ -741,10 +753,10 @@
                             </td>
                             <td class="text-center">
                                 <select class="form-select form-select-sm demand-inline-select demand-price-source-select fw-semibold"
-                                        style="width: 108px;"
+                                        style="width: 96px;"
                                         data-prev-value="{{ dem.price_source or '' }}"
                                         onchange="onInlinePriceSourceChange({{ dem.id }}, this)"
-                                        title="Оберіть джерело ціни або введіть вручну">
+                                        title="{{ dem.price_source or 'Оберіть джерело ціни або введіть вручну' }}">
                                     <option value="" {% if not dem.price_source %}selected{% endif %}>—</option>
                                     <option value="MAYER PRO" {% if dem.price_source == 'MAYER PRO' %}selected{% endif %}>MAYER PRO</option>
                                     <option value="Granit Parts" {% if dem.price_source == 'Granit Parts' %}selected{% endif %}>Granit Parts</option>
@@ -757,7 +769,7 @@
                             </td>
                             <td class="text-center">
                                 <select class="form-select form-select-sm demand-inline-select demand-manufacturer-select fw-semibold {% if dem.manufacturer_type == 'Оригінал' %}border-info text-primary{% elif dem.manufacturer_type == 'Замінник' %}border-secondary text-dark{% endif %}"
-                                        style="width: 90px;"
+                                        style="width: 82px;"
                                         data-prev-value="{{ dem.manufacturer_type or '' }}"
                                         onchange="onInlineManufacturerChange({{ dem.id }}, this)"
                                         title="Оригінал чи Замінник">
@@ -771,7 +783,7 @@
                             </td>
                             <td class="demand-client-cell">
                                 {% if dem.client_id %}
-                                <a href="/client/{{ dem.client_id }}" class="fw-semibold text-decoration-none d-inline-block text-truncate align-middle" style="max-width: 135px;" title="{{ dem.client_name }}">
+                                <a href="/client/{{ dem.client_id }}" class="fw-semibold text-decoration-none d-inline-block text-truncate align-middle" style="max-width: 110px;" title="{{ dem.client_name }}">
                                     <i class="bi bi-building text-primary"></i> {{ dem.client_name }}
                                 </a>
                                 {% else %}
@@ -779,9 +791,36 @@
                                 {% endif %}
                             </td>
                             <td>
-                                <span class="d-inline-block text-truncate align-middle text-secondary small" style="max-width: 115px;" title="{{ dem.note or '' }}">{{ dem.note or '—' }}</span>
+                                <select class="form-select form-select-sm demand-inline-select demand-part-group-select fw-semibold"
+                                        style="width: 122px;"
+                                        data-prev-value="{{ dem.part_group or '' }}"
+                                        onchange="onInlinePartGroupChange({{ dem.id }}, this)"
+                                        title="{{ dem.part_group or 'Оберіть групу запчастин' }}">
+                                    <option value="" {% if not dem.part_group %}selected{% endif %}>—</option>
+                                    {% for pg in part_groups_presets %}
+                                    <option value="{{ pg }}" {% if dem.part_group == pg %}selected{% endif %}>{{ pg }}</option>
+                                    {% endfor %}
+                                    {% if is_custom_pg %}
+                                    <option value="{{ dem.part_group }}" selected data-custom-opt="1">{{ dem.part_group }}</option>
+                                    {% endif %}
+                                    <option value="__custom__">✏️ Вручну...</option>
+                                </select>
                             </td>
-                            <td class="text-center text-nowrap">
+                            <td>
+                                <div class="demand-model-cell"
+                                     onclick="editInlineMachineModel({{ dem.id }}, this)"
+                                     title="{{ (dem.machine_model_part_type ~ ' (клікніть для редагування)') if dem.machine_model_part_type else 'Клікніть, щоб вписати модель техніки та тип деталі' }}">
+                                    {% if dem.machine_model_part_type %}
+                                        <span class="text-dark">{{ dem.machine_model_part_type }}</span>
+                                    {% else %}
+                                        <span class="text-muted">—</span>
+                                    {% endif %}
+                                </div>
+                            </td>
+                            <td>
+                                <span class="d-inline-block text-truncate align-middle text-secondary small" style="max-width: 88px;" title="{{ dem.note or '' }}">{{ dem.note or '—' }}</span>
+                            </td>
+                            <td class="text-center text-nowrap demand-sticky-action-td">
                                 <div class="d-inline-flex align-items-center" style="gap: 3px;">
                                     <button type="button"
                                             class="btn btn-outline-primary demand-action-btn btn-edit-demand"
@@ -794,6 +833,8 @@
                                             data-price="{{ dem.price or 0 }}"
                                             data-price-source="{{ dem.price_source or '' }}"
                                             data-manufacturer="{{ dem.manufacturer_type or '' }}"
+                                            data-part-group="{{ dem.part_group or '' }}"
+                                            data-machine-model="{{ dem.machine_model_part_type or '' }}"
                                             data-note="{{ dem.note or '' }}"
                                             title="Редагувати запис">✏️</button>
                                     <form action="/delete_lost_demand/{{ dem.id }}" method="POST" class="m-0" onsubmit="return confirm('Видалити запис?');">
@@ -804,7 +845,7 @@
                         </tr>
                         {% endfor %}
                         {% if not lost_demand_list %}
-                        <tr><td colspan="13" class="text-center text-muted py-4">Журнал упущеного попиту порожній.</td></tr>
+                        <tr><td colspan="15" class="text-center text-muted py-4">Журнал упущеного попиту порожній.</td></tr>
                         {% endif %}
                     </tbody>
                     <tfoot class="table-light fw-bold border-top position-sticky bottom-0">
@@ -813,7 +854,8 @@
                             <td class="text-center text-primary text-nowrap" id="demand-foot-qty">{{ demand_stats.total_qty or 0 }}</td>
                             <td colspan="5" class="text-end small text-muted">Упущена вигода:</td>
                             <td class="text-end text-danger fs-6 font-monospace text-nowrap" id="demand-foot-val">{{ "{:,.2f}".format(demand_stats.total_value or 0) }} €</td>
-                            <td colspan="3"></td>
+                            <td colspan="4"></td>
+                            <td class="demand-sticky-action-tf"></td>
                         </tr>
                     </tfoot>
                 </table>
@@ -1826,13 +1868,30 @@
                             <input type="text" name="price_source_custom" id="add_dem_price_source_custom" class="form-control form-control-sm mt-1" style="display: none;" placeholder="Впишіть джерело ціни вручну...">
                         </div>
                     </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-5">
+                            <label class="form-label mb-0 fw-bold">🏭 Виробник</label>
+                            <select name="manufacturer_type" id="add_dem_manufacturer" class="form-select form-select-sm fw-semibold">
+                                <option value="" selected>— Не вказано —</option>
+                                <option value="Оригінал">⭐ Оригінал</option>
+                                <option value="Замінник">⚙️ Замінник</option>
+                            </select>
+                        </div>
+                        <div class="col-7">
+                            <label class="form-label mb-0 fw-bold">📂 Група запчастин</label>
+                            <select name="part_group" id="add_dem_part_group" class="form-select form-select-sm fw-semibold" onchange="toggleIndexPriceSourceCustom(this, 'add_dem_part_group_custom')">
+                                <option value="" selected>— Не вказано —</option>
+                                {% for pg in part_groups_presets %}
+                                <option value="{{ pg }}">{{ pg }}</option>
+                                {% endfor %}
+                                <option value="__custom__">✏️ Інша група (вручну)...</option>
+                            </select>
+                            <input type="text" name="part_group_custom" id="add_dem_part_group_custom" class="form-control form-control-sm mt-1" style="display: none;" placeholder="Впишіть групу запчастин вручну...">
+                        </div>
+                    </div>
                     <div class="mb-2">
-                        <label class="form-label mb-0 fw-bold">🏭 Виробник</label>
-                        <select name="manufacturer_type" id="add_dem_manufacturer" class="form-select form-select-sm fw-semibold">
-                            <option value="" selected>— Не вказано —</option>
-                            <option value="Оригінал">⭐ Оригінал</option>
-                            <option value="Замінник">⚙️ Замінник</option>
-                        </select>
+                        <label class="form-label mb-0 fw-bold">🚜 Моделі техніки та тип деталі</label>
+                        <input type="text" name="machine_model_part_type" id="add_dem_machine_model" class="form-control form-control-sm" placeholder="Напр: Bednar Atlas (ступиця диска 6 отв. M24 у зборі)">
                     </div>
                     <div class="alert alert-danger py-1.5 px-2.5 mb-2 d-flex justify-content-between align-items-center small">
                         <span>Вартість упущеної вигоди:</span>
@@ -1914,13 +1973,30 @@
                             <input type="text" name="price_source_custom" id="edit_dem_price_source_custom" class="form-control form-control-sm mt-1" style="display: none;" placeholder="Впишіть джерело ціни вручну...">
                         </div>
                     </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-5">
+                            <label class="form-label mb-0 fw-bold">🏭 Виробник</label>
+                            <select name="manufacturer_type" id="edit_dem_manufacturer" class="form-select form-select-sm fw-semibold">
+                                <option value="">— Не вказано —</option>
+                                <option value="Оригінал">⭐ Оригінал</option>
+                                <option value="Замінник">⚙️ Замінник</option>
+                            </select>
+                        </div>
+                        <div class="col-7">
+                            <label class="form-label mb-0 fw-bold">📂 Група запчастин</label>
+                            <select name="part_group" id="edit_dem_part_group" class="form-select form-select-sm fw-semibold" onchange="toggleIndexPriceSourceCustom(this, 'edit_dem_part_group_custom')">
+                                <option value="">— Не вказано —</option>
+                                {% for pg in part_groups_presets %}
+                                <option value="{{ pg }}">{{ pg }}</option>
+                                {% endfor %}
+                                <option value="__custom__">✏️ Інша група (вручну)...</option>
+                            </select>
+                            <input type="text" name="part_group_custom" id="edit_dem_part_group_custom" class="form-control form-control-sm mt-1" style="display: none;" placeholder="Впишіть групу запчастин вручну...">
+                        </div>
+                    </div>
                     <div class="mb-2">
-                        <label class="form-label mb-0 fw-bold">🏭 Виробник</label>
-                        <select name="manufacturer_type" id="edit_dem_manufacturer" class="form-select form-select-sm fw-semibold">
-                            <option value="">— Не вказано —</option>
-                            <option value="Оригінал">⭐ Оригінал</option>
-                            <option value="Замінник">⚙️ Замінник</option>
-                        </select>
+                        <label class="form-label mb-0 fw-bold">🚜 Моделі техніки та тип деталі</label>
+                        <input type="text" name="machine_model_part_type" id="edit_dem_machine_model" class="form-control form-control-sm" placeholder="Напр: Väderstad Tempo (диск сошника у зборі Ø380×4 мм)">
                     </div>
                     <div class="alert alert-danger py-1.5 px-2.5 mb-2 d-flex justify-content-between align-items-center small">
                         <span>Вартість упущеної вигоди:</span>
@@ -1954,10 +2030,16 @@
                         <label class="form-label fw-bold mb-1">Оберіть файл Excel *</label>
                         <input type="file" name="excel_file" class="form-control form-control-sm" accept=".xlsx,.xls" required>
                         <div class="form-text small">
-                            Очікувані стовпці: <code>Дата</code>, <code>Артикул</code>, <code>Назва / Бренд</code>, <code>К-сть</code>, <code>Каталог MAYER</code>, <code>Склад Україна</code>, <code>Ціна, €</code>, <code>Джерело ціни</code>, <code>Виробник</code>, <code>Клієнт</code>.
+                            Очікувані стовпці: <code>Дата</code>, <code>Артикул</code>, <code>Назва / Бренд</code>, <code>К-сть</code>, <code>Каталог MAYER</code>, <code>Склад Україна</code>, <code>Ціна, €</code>, <code>Джерело ціни</code>, <code>Виробник</code>, <code>Група запчастин</code>, <code>Моделі техніки та тип деталі</code>, <code>Клієнт</code>.
                         </div>
                     </div>
                     <div class="form-check mt-2">
+                        <input class="form-check-input" type="checkbox" name="update_existing" id="ldUpdateExisting" checked>
+                        <label class="form-check-label small fw-bold text-primary" for="ldUpdateExisting">
+                            Оновлювати поля («Група запчастин», «Моделі техніки...») у вже існуючих записах
+                        </label>
+                    </div>
+                    <div class="form-check mt-1">
                         <input class="form-check-input" type="checkbox" name="skip_duplicates" id="ldSkipDuplicates" checked>
                         <label class="form-check-label small fw-semibold" for="ldSkipDuplicates">
                             Пропускати повні дублікати (за датою, артикулом, к-стю та клієнтом)
@@ -1999,46 +2081,86 @@
     }
 
     #lostDemandTable {
-        font-size: 0.79rem;
+        font-size: 0.76rem;
     }
     #lostDemandTable thead th {
         white-space: nowrap;
-        font-size: 0.69rem;
+        font-size: 0.67rem;
         text-transform: uppercase;
-        letter-spacing: 0.25px;
+        letter-spacing: 0.2px;
         color: #475569;
         background-color: #f1f5f9 !important;
         border-bottom: 2px solid #cbd5e1;
-        padding: 0.42rem 0.32rem !important;
+        padding: 0.38rem 0.24rem !important;
     }
     #lostDemandTable tbody td {
-        padding: 0.3rem 0.32rem !important;
+        padding: 0.26rem 0.24rem !important;
         vertical-align: middle;
     }
     #lostDemandTable tfoot td {
-        padding: 0.42rem 0.32rem !important;
+        padding: 0.38rem 0.24rem !important;
     }
     .demand-inline-select {
-        font-size: 0.73rem !important;
-        padding: 0.12rem 1.35rem 0.12rem 0.35rem !important;
-        height: 25px !important;
+        font-size: 0.71rem !important;
+        padding: 0.1rem 1.2rem 0.1rem 0.3rem !important;
+        height: 24px !important;
         line-height: 1.2 !important;
         margin: 0 auto;
-        background-position: right 0.35rem center !important;
-        background-size: 10px 8px !important;
+        background-position: right 0.28rem center !important;
+        background-size: 9px 7px !important;
+        text-overflow: ellipsis;
     }
     .demand-toggle-btn {
-        font-size: 0.71rem !important;
-        padding: 0.12rem 0.38rem !important;
+        font-size: 0.69rem !important;
+        padding: 0.1rem 0.32rem !important;
         line-height: 1.25 !important;
-        min-width: 52px;
+        min-width: 48px;
         white-space: nowrap;
     }
     .demand-action-btn {
-        padding: 0.12rem 0.34rem !important;
-        font-size: 0.74rem !important;
+        padding: 0.1rem 0.3rem !important;
+        font-size: 0.72rem !important;
         line-height: 1.2 !important;
-        min-width: 26px;
+        min-width: 24px;
+    }
+    .demand-model-cell {
+        max-width: 155px;
+        min-width: 110px;
+        font-size: 0.73rem;
+        line-height: 1.22;
+        cursor: pointer;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        padding: 2px 4px;
+        border-radius: 4px;
+        transition: background-color 0.15s ease;
+    }
+    .demand-model-cell:hover {
+        background-color: #e2e8f0;
+    }
+    .demand-sticky-action-th,
+    .demand-sticky-action-td,
+    .demand-sticky-action-tf {
+        position: sticky !important;
+        right: 0;
+        box-shadow: -3px 0 6px -2px rgba(15, 23, 42, 0.12);
+    }
+    .demand-sticky-action-th {
+        z-index: 6;
+        background-color: #f1f5f9 !important;
+    }
+    .demand-sticky-action-td {
+        z-index: 2;
+        background-color: #ffffff !important;
+    }
+    #lostDemandTable tbody tr:hover .demand-sticky-action-td {
+        background-color: #f8fafc !important;
+    }
+    .demand-sticky-action-tf {
+        z-index: 3;
+        background-color: #f8f9fa !important;
     }
 
     .notebook-sheet {
@@ -3256,6 +3378,7 @@ function recomputeDemandKpis() {
 
 const DEMAND_PRESET_BRANDS = ['Vaderstad', 'Horsch', 'Pottinger', 'Gaspardo', 'Kverneland', 'Bednar'];
 const DEMAND_PRESET_SOURCES = ['MAYER PRO', 'Granit Parts', 'Kramp'];
+const DEMAND_PRESET_GROUPS = {{ part_groups_presets | tojson | safe }};
 
 function pickIndexDemandBrand(inputId, brandName) {
     const input = document.getElementById(inputId);
@@ -3311,7 +3434,9 @@ function rebuildDemandRowSearch(row) {
     const clientTxt = row.querySelector('.demand-client-cell')?.innerText || '';
     const ps = row.getAttribute('data-price-source') || '';
     const mfr = row.getAttribute('data-manufacturer') || '';
-    const baseSearch = `${(editBtn?.getAttribute('data-article') || '')} ${(editBtn?.getAttribute('data-title') || '')} ${clientTxt} ${(editBtn?.getAttribute('data-note') || '')} ${ps} ${mfr}`.toLowerCase();
+    const pg = row.getAttribute('data-part-group') || '';
+    const mm = row.getAttribute('data-machine-model') || '';
+    const baseSearch = `${(editBtn?.getAttribute('data-article') || '')} ${(editBtn?.getAttribute('data-title') || '')} ${clientTxt} ${(editBtn?.getAttribute('data-note') || '')} ${ps} ${mfr} ${pg} ${mm}`.toLowerCase();
     row.setAttribute('data-search', baseSearch);
 }
 
@@ -3321,6 +3446,7 @@ function filterLostDemandTable() {
     const wh = document.getElementById('demand-filter-warehouse')?.value || '';
     const ps = document.getElementById('demand-filter-price-source')?.value || '';
     const mfr = document.getElementById('demand-filter-manufacturer')?.value || '';
+    const pg = document.getElementById('demand-filter-part-group')?.value || '';
 
     const rows = document.querySelectorAll('#lost-demand-tbody .demand-row');
     let visCount = 0, visQty = 0, visVal = 0;
@@ -3331,6 +3457,7 @@ function filterLostDemandTable() {
         const rWh = row.getAttribute('data-warehouse') || '';
         const rPs = row.getAttribute('data-price-source') || '';
         const rMfr = row.getAttribute('data-manufacturer') || '';
+        const rPg = row.getAttribute('data-part-group') || '';
 
         let ok = true;
         if (q && !rSearch.includes(q)) ok = false;
@@ -3352,6 +3479,15 @@ function filterLostDemandTable() {
                 if (rMfr !== '') ok = false;
             } else {
                 if (rMfr !== mfr) ok = false;
+            }
+        }
+        if (pg) {
+            if (pg === '__none__') {
+                if (rPg !== '') ok = false;
+            } else if (pg === '__custom__') {
+                if (!rPg || DEMAND_PRESET_GROUPS.includes(rPg)) ok = false;
+            } else {
+                if (rPg !== pg) ok = false;
             }
         }
 
@@ -3380,6 +3516,7 @@ function resetLostDemandFilters() {
     if (document.getElementById('demand-filter-warehouse')) document.getElementById('demand-filter-warehouse').value = '';
     if (document.getElementById('demand-filter-price-source')) document.getElementById('demand-filter-price-source').value = '';
     if (document.getElementById('demand-filter-manufacturer')) document.getElementById('demand-filter-manufacturer').value = '';
+    if (document.getElementById('demand-filter-part-group')) document.getElementById('demand-filter-part-group').value = '';
     filterLostDemandTable();
 }
 
@@ -3602,13 +3739,111 @@ function onInlineManufacturerChange(demandId, selectEl) {
     });
 }
 
+function onInlinePartGroupChange(demandId, selectEl) {
+    const row = selectEl.closest('tr.demand-row');
+    const prevVal = selectEl.getAttribute('data-prev-value') || '';
+    let newVal = selectEl.value;
+
+    if (newVal === '__custom__') {
+        const defaultPromptVal = (!DEMAND_PRESET_GROUPS.includes(prevVal) && prevVal) ? prevVal : '';
+        const entered = prompt('Введіть групу запчастин вручну:', defaultPromptVal);
+        if (entered === null) {
+            selectEl.value = prevVal;
+            return;
+        }
+        newVal = entered.trim();
+    }
+
+    fetch(`/update_lost_demand_part_group/${demandId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ part_group: newVal })
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            const saved = data.part_group || '';
+            const existingCustom = selectEl.querySelector('option[data-custom-opt="1"]');
+            if (existingCustom) existingCustom.remove();
+
+            if (saved && !DEMAND_PRESET_GROUPS.includes(saved)) {
+                const customOpt = document.createElement('option');
+                customOpt.value = saved;
+                customOpt.text = saved;
+                customOpt.setAttribute('data-custom-opt', '1');
+                const manualTriggerOpt = selectEl.querySelector('option[value="__custom__"]');
+                selectEl.insertBefore(customOpt, manualTriggerOpt);
+            }
+            selectEl.value = saved;
+            selectEl.setAttribute('data-prev-value', saved);
+            selectEl.title = saved || 'Оберіть групу запчастин';
+
+            if (row) {
+                row.setAttribute('data-part-group', saved);
+                const editBtn = row.querySelector('.btn-edit-demand');
+                if (editBtn) editBtn.setAttribute('data-part-group', saved);
+                rebuildDemandRowSearch(row);
+            }
+            filterLostDemandTable();
+            showDemandSaveToast(saved ? '✔ Групу збережено' : '✔ Групу очищено');
+        } else {
+            selectEl.value = prevVal;
+            alert(data.message || 'Помилка збереження групи запчастин.');
+        }
+    })
+    .catch(() => {
+        selectEl.value = prevVal;
+        alert('Помилка з\'єднання при оновленні групи запчастин.');
+    });
+}
+
+function editInlineMachineModel(demandId, cellEl) {
+    const row = cellEl.closest('tr.demand-row');
+    const curVal = row?.getAttribute('data-machine-model') || '';
+    const entered = prompt('Моделі техніки та тип деталі (напр: Bednar Atlas — ступиця диска):', curVal);
+    if (entered === null) return;
+    const trimmed = entered.trim();
+    if (trimmed === curVal) return;
+
+    fetch(`/update_lost_demand_machine_model/${demandId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ machine_model_part_type: trimmed })
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            const saved = data.machine_model_part_type || '';
+            if (saved) {
+                cellEl.innerHTML = `<span class="text-dark">${escapeHtmlAbc(saved)}</span>`;
+                cellEl.title = `${saved} (клікніть для редагування)`;
+            } else {
+                cellEl.innerHTML = '<span class="text-muted">—</span>';
+                cellEl.title = 'Клікніть, щоб вписати модель техніки та тип деталі';
+            }
+            if (row) {
+                row.setAttribute('data-machine-model', saved);
+                const editBtn = row.querySelector('.btn-edit-demand');
+                if (editBtn) editBtn.setAttribute('data-machine-model', saved);
+                rebuildDemandRowSearch(row);
+            }
+            filterLostDemandTable();
+            showDemandSaveToast(saved ? '✔ Модель / деталь оновлено' : '✔ Поле очищено');
+        } else {
+            alert(data.message || 'Помилка збереження.');
+        }
+    })
+    .catch(() => alert('Помилка з\'єднання при оновленні.'));
+}
+
 function exportLostDemandExcel() {
     const params = new URLSearchParams({
         search: (document.getElementById('demand-filter-search')?.value || '').trim(),
         in_catalog: document.getElementById('demand-filter-catalog')?.value || '',
         warehouse_ukraine: document.getElementById('demand-filter-warehouse')?.value || '',
         price_source: document.getElementById('demand-filter-price-source')?.value || '',
-        manufacturer_type: document.getElementById('demand-filter-manufacturer')?.value || ''
+        manufacturer_type: document.getElementById('demand-filter-manufacturer')?.value || '',
+        part_group: document.getElementById('demand-filter-part-group')?.value || ''
     });
     window.location.href = `/export_lost_demand_excel?${params.toString()}`;
 }
@@ -3624,6 +3859,8 @@ document.addEventListener('DOMContentLoaded', function() {
             const whVal = this.getAttribute('data-warehouse') || 'Ні';
             const psVal = (this.getAttribute('data-price-source') || '').trim();
             const mfrVal = (this.getAttribute('data-manufacturer') || '').trim();
+            const pgVal = (this.getAttribute('data-part-group') || '').trim();
+            const mmVal = (this.getAttribute('data-machine-model') || '').trim();
 
             document.getElementById('editLostDemandForm').action = `/edit_lost_demand/${id}`;
             document.getElementById('edit_dem_article').value = this.getAttribute('data-article') || '';
@@ -3653,6 +3890,27 @@ document.addEventListener('DOMContentLoaded', function() {
 
             const mfrSelect = document.getElementById('edit_dem_manufacturer');
             if (mfrSelect) mfrSelect.value = mfrVal;
+
+            const pgSelect = document.getElementById('edit_dem_part_group');
+            const pgCustom = document.getElementById('edit_dem_part_group_custom');
+            if (pgSelect && pgCustom) {
+                if (!pgVal) {
+                    pgSelect.value = '';
+                    pgCustom.style.display = 'none';
+                    pgCustom.value = '';
+                } else if (DEMAND_PRESET_GROUPS.includes(pgVal)) {
+                    pgSelect.value = pgVal;
+                    pgCustom.style.display = 'none';
+                    pgCustom.value = '';
+                } else {
+                    pgSelect.value = '__custom__';
+                    pgCustom.style.display = 'block';
+                    pgCustom.value = pgVal;
+                }
+            }
+
+            const mmInput = document.getElementById('edit_dem_machine_model');
+            if (mmInput) mmInput.value = mmVal;
 
             document.getElementById('edit_dem_note').value = this.getAttribute('data-note') || '';
             updateDemandModalPreview('edit');
