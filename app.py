@@ -252,6 +252,19 @@ def resolve_price_source(select_val, custom_val=''):
     return sel
 
 
+LOST_DEMAND_PART_GROUPS = [
+    'Робочі органи (ґрунтообробка)',
+    'Робочі органи (посівна техніка)',
+    'Запчастини до сівалок (висівні, дозуючі та пневмовузли)',
+    'Ступиці, підшипники та вузли кочення',
+    'Гідравліка, електрика та електроніка',
+    'Запчастини до ґрунтообробної техніки (рама, підвіска, захист)',
+    'Кріплення, ущільнення та витратні дрібниці',
+    'Запчастини до розкидачів добрив та обприскувачів',
+    'Потребує уточнення'
+]
+
+
 def normalize_manufacturer_type(val):
     s = str(val or '').strip().lower()
     if s in ('оригінал', 'оригинал', 'original', 'oem'):
@@ -259,6 +272,17 @@ def normalize_manufacturer_type(val):
     if s in ('замінник', 'заменитель', 'аналог', 'aftermarket', 'replacement'):
         return 'Замінник'
     return ''
+
+
+def resolve_part_group(select_val, custom_val=''):
+    sel = (select_val or '').strip()
+    if sel == '__custom__':
+        val = (custom_val or '').strip()
+    else:
+        val = sel
+    if val in ('-', '—'):
+        return ''
+    return val[:180]
 
 
 def style_excel_worksheet(ws, header_fill_hex="1F2937", currency_cols=None, pct_cols=None, int_cols=None, total_row_idx=None):
@@ -620,6 +644,8 @@ def init_db():
             price_source TEXT DEFAULT '',
             warehouse_ukraine TEXT DEFAULT 'Ні',
             manufacturer_type TEXT DEFAULT '',
+            part_group TEXT DEFAULT '',
+            machine_model_part_type TEXT DEFAULT '',
             FOREIGN KEY (client_id) REFERENCES clients (id) ON DELETE CASCADE
         )
     ''')
@@ -636,6 +662,10 @@ def init_db():
         cursor.execute("ALTER TABLE lost_demand ADD COLUMN warehouse_ukraine TEXT DEFAULT 'Ні';")
     if 'manufacturer_type' not in existing_ld_columns:
         cursor.execute("ALTER TABLE lost_demand ADD COLUMN manufacturer_type TEXT DEFAULT '';")
+    if 'part_group' not in existing_ld_columns:
+        cursor.execute("ALTER TABLE lost_demand ADD COLUMN part_group TEXT DEFAULT '';")
+    if 'machine_model_part_type' not in existing_ld_columns:
+        cursor.execute("ALTER TABLE lost_demand ADD COLUMN machine_model_part_type TEXT DEFAULT '';")
 
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS notes (
@@ -817,6 +847,8 @@ def index():
         wh_ua = normalize_yes_no(item.get('warehouse_ukraine')) if in_cat == 'Так' else 'Ні'
         price_src = str(item.get('price_source') or '').strip()
         m_type = normalize_manufacturer_type(item.get('manufacturer_type'))
+        p_grp = str(item.get('part_group') or '').strip()
+        m_model = str(item.get('machine_model_part_type') or '').strip()
         lost_val = round(qty_i * price_f, 2)
         item['quantity'] = qty_i
         item['price'] = round(price_f, 2)
@@ -824,6 +856,8 @@ def index():
         item['warehouse_ukraine'] = wh_ua
         item['price_source'] = price_src
         item['manufacturer_type'] = m_type
+        item['part_group'] = p_grp
+        item['machine_model_part_type'] = m_model
         item['lost_value'] = lost_val
         lost_demand_list.append(item)
 
@@ -1023,6 +1057,7 @@ def index():
         lost_demand_list=lost_demand_list,
         top_demand=top_demand,
         demand_stats=demand_stats,
+        part_groups_presets=LOST_DEMAND_PART_GROUPS,
         notes_list=notes_list,
         json_abc_sales=json.dumps(abc_sales_data, ensure_ascii=False),
         json_abc_clients=json.dumps(abc_clients_base, ensure_ascii=False)
@@ -1529,6 +1564,11 @@ def add_lost_demand():
         request.form.get('price_source_custom', '')
     )
     manufacturer_type = normalize_manufacturer_type(request.form.get('manufacturer_type', ''))
+    part_group = resolve_part_group(
+        request.form.get('part_group', ''),
+        request.form.get('part_group_custom', '')
+    )
+    machine_model_part_type = request.form.get('machine_model_part_type', '').strip()[:300]
     redirect_to = request.form.get('redirect_to', '').strip()
     
     try:
@@ -1542,9 +1582,9 @@ def add_lost_demand():
         created_at = datetime.now().strftime("%Y-%m-%d %H:%M")
         
         cursor.execute(
-            """INSERT INTO lost_demand (client_id, article, title, quantity, status, note, created_at, in_mayer_catalog, price, price_source, warehouse_ukraine, manufacturer_type)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-            (int(client_id) if client_id.isdigit() else None, article, title, qty_val, status, note, created_at, in_mayer_catalog, price_val, price_source, warehouse_ukraine, manufacturer_type)
+            """INSERT INTO lost_demand (client_id, article, title, quantity, status, note, created_at, in_mayer_catalog, price, price_source, warehouse_ukraine, manufacturer_type, part_group, machine_model_part_type)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            (int(client_id) if client_id.isdigit() else None, article, title, qty_val, status, note, created_at, in_mayer_catalog, price_val, price_source, warehouse_ukraine, manufacturer_type, part_group, machine_model_part_type)
         )
         conn.commit()
         cursor.close()
@@ -1574,6 +1614,11 @@ def edit_lost_demand(demand_id):
         request.form.get('price_source_custom', '')
     )
     manufacturer_type = normalize_manufacturer_type(request.form.get('manufacturer_type', ''))
+    part_group = resolve_part_group(
+        request.form.get('part_group', ''),
+        request.form.get('part_group_custom', '')
+    )
+    machine_model_part_type = request.form.get('machine_model_part_type', '').strip()[:300]
 
     try:
         qty_val = max(1, int(quantity))
@@ -1586,9 +1631,11 @@ def edit_lost_demand(demand_id):
         cursor.execute(
             """UPDATE lost_demand
                SET article = %s, title = %s, quantity = %s, note = %s,
-                   in_mayer_catalog = %s, price = %s, price_source = %s, warehouse_ukraine = %s, manufacturer_type = %s
+                   in_mayer_catalog = %s, price = %s, price_source = %s, warehouse_ukraine = %s,
+                   manufacturer_type = %s, part_group = %s, machine_model_part_type = %s
                WHERE id = %s""",
-            (article, title, qty_val, note, in_mayer_catalog, price_val, price_source, warehouse_ukraine, manufacturer_type, demand_id)
+            (article, title, qty_val, note, in_mayer_catalog, price_val, price_source, warehouse_ukraine,
+             manufacturer_type, part_group, machine_model_part_type, demand_id)
         )
         conn.commit()
         cursor.close()
@@ -1688,6 +1735,50 @@ def update_lost_demand_manufacturer(demand_id):
         return jsonify({'success': False, 'message': str(e)}), 500
 
 
+@app.route('/update_lost_demand_part_group/<int:demand_id>', methods=['POST'])
+@login_required
+def update_lost_demand_part_group(demand_id):
+    data = request.get_json(silent=True) or {}
+    new_group = str(data.get('part_group', '') or '').strip()[:180]
+    if new_group in ('-', '—'):
+        new_group = ''
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE lost_demand SET part_group = %s WHERE id = %s",
+            (new_group, demand_id)
+        )
+        conn.commit()
+        cursor.close()
+        conn.close()
+        return jsonify({'success': True, 'id': demand_id, 'part_group': new_group})
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@app.route('/update_lost_demand_machine_model/<int:demand_id>', methods=['POST'])
+@login_required
+def update_lost_demand_machine_model(demand_id):
+    data = request.get_json(silent=True) or {}
+    new_val = str(data.get('machine_model_part_type', '') or '').strip()[:300]
+    if new_val in ('-', '—'):
+        new_val = ''
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE lost_demand SET machine_model_part_type = %s WHERE id = %s",
+            (new_val, demand_id)
+        )
+        conn.commit()
+        cursor.close()
+        conn.close()
+        return jsonify({'success': True, 'id': demand_id, 'machine_model_part_type': new_val})
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
 @app.route('/delete_lost_demand/<int:demand_id>', methods=['POST'])
 @login_required
 def delete_lost_demand(demand_id):
@@ -1712,6 +1803,7 @@ def export_lost_demand_excel():
     warehouse_filter = request.args.get('warehouse_ukraine', '').strip()
     price_source_filter = request.args.get('price_source', '').strip()
     manufacturer_filter = request.args.get('manufacturer_type', '').strip()
+    part_group_filter = request.args.get('part_group', '').strip()
 
     conn = get_db_connection()
     cur = conn.cursor(cursor_factory=DictCursor)
@@ -1726,6 +1818,7 @@ def export_lost_demand_excel():
     conn.close()
 
     standard_sources = {'MAYER PRO', 'Granit Parts', 'Kramp'}
+    standard_groups = set(LOST_DEMAND_PART_GROUPS)
 
     filtered = []
     for r in raw_rows:
@@ -1733,6 +1826,8 @@ def export_lost_demand_excel():
         wh_ua = normalize_yes_no(r.get('warehouse_ukraine')) if in_cat == 'Так' else ''
         price_src = str(r.get('price_source') or '').strip()
         m_type = normalize_manufacturer_type(r.get('manufacturer_type'))
+        p_grp = str(r.get('part_group') or '').strip()
+        m_model = str(r.get('machine_model_part_type') or '').strip()
         qty_i = int(r.get('quantity') or 0)
         price_f = round(float(r.get('price') or 0.0), 2)
         lost_val = round(qty_i * price_f, 2)
@@ -1759,8 +1854,18 @@ def export_lost_demand_excel():
             else:
                 if m_type != manufacturer_filter:
                     continue
+        if part_group_filter:
+            if part_group_filter == '__none__':
+                if p_grp != '':
+                    continue
+            elif part_group_filter == '__custom__':
+                if not p_grp or p_grp in standard_groups:
+                    continue
+            else:
+                if p_grp != part_group_filter:
+                    continue
         if search_q:
-            haystack = f"{r.get('article') or ''} {r.get('title') or ''} {r.get('client_name') or ''} {r.get('note') or ''} {price_src} {m_type}".lower()
+            haystack = f"{r.get('article') or ''} {r.get('title') or ''} {r.get('client_name') or ''} {r.get('note') or ''} {price_src} {m_type} {p_grp} {m_model}".lower()
             if search_q not in haystack:
                 continue
 
@@ -1776,7 +1881,9 @@ def export_lost_demand_excel():
             'price_source': price_src or '—',
             'manufacturer_type': m_type or '—',
             'lost_value': lost_val,
-            'note': r.get('note') or ''
+            'note': r.get('note') or '',
+            'part_group': p_grp,
+            'machine_model_part_type': m_model
         })
 
     output = io.BytesIO()
@@ -1789,7 +1896,8 @@ def export_lost_demand_excel():
         headers = [
             'Дата', 'Артикул', 'Назва / Бренд', 'Клієнт', 'К-сть',
             'Каталог MAYER', 'Склад Україна', 'Ціна, EUR', 'Джерело ціни',
-            'Виробник', 'Вартість упущеної вигоди, EUR', 'Коментар'
+            'Виробник', 'Вартість упущеної вигоди, EUR', 'Коментар',
+            'Група запчастин', 'Моделі техніки та тип деталі'
         ]
         ws.append(headers)
 
@@ -1806,19 +1914,22 @@ def export_lost_demand_excel():
                 item['price_source'],
                 item['manufacturer_type'],
                 f"=E{row_idx}*H{row_idx}",
-                item['note']
+                item['note'],
+                item['part_group'],
+                item['machine_model_part_type']
             ])
 
         total_row_idx = None
         if filtered:
             last_data_row = len(filtered) + 1
             total_row_idx = last_data_row + 1
+            unique_groups_cnt = len({x['part_group'] for x in filtered if x['part_group']})
             ws.append([
                 'РАЗОМ', '', f'Позицій: {len(filtered)}', '',
                 f"=SUM(E2:E{last_data_row})",
                 '', '', '', '', '',
                 f"=SUM(K2:K{last_data_row})",
-                ''
+                '', f'Груп: {unique_groups_cnt}', ''
             ])
 
         style_excel_worksheet(
@@ -1829,7 +1940,7 @@ def export_lost_demand_excel():
             total_row_idx=total_row_idx
         )
 
-        # Аркуш 2: Зведена аналітика
+        # Аркуш 2: Зведена аналітика (Каталог + Групи запчастин)
         ws_sum = wb.create_sheet(title='Зведена аналітика')
         ws_sum.append(['Категорія', 'К-сть запитів', 'Усього шт.', 'Вартість упущеної вигоди, EUR', 'Частка, %'])
         total_val_all = sum(x['lost_value'] for x in filtered)
@@ -1854,6 +1965,43 @@ def export_lost_demand_excel():
             total_row_idx=5
         )
 
+        # Аркуш 3: Аналітика за групами запчастин
+        ws_grp = wb.create_sheet(title='За групами запчастин')
+        ws_grp.append([
+            'Група запчастин', 'К-сть запитів', 'Усього шт.',
+            'Вартість упущеної вигоди, EUR', 'Частка, %',
+            'Немає в MAYER (запитів)', 'Немає в MAYER (EUR)'
+        ])
+        grp_buckets = {}
+        for x in filtered:
+            g_name = x['part_group'] or 'Не вказано'
+            grp_buckets.setdefault(g_name, []).append(x)
+        sorted_grps = sorted(
+            grp_buckets.items(),
+            key=lambda kv: (-sum(i['lost_value'] for i in kv[1]), -len(kv[1]), kv[0])
+        )
+        for g_name, g_items in sorted_grps:
+            g_qty = sum(i['quantity'] for i in g_items)
+            g_val = round(sum(i['lost_value'] for i in g_items), 2)
+            g_pct = round((g_val / total_val_all * 100.0), 1) if total_val_all > 0 else 0.0
+            not_mayer = [i for i in g_items if i['in_mayer_catalog'] != 'Так']
+            nm_val = round(sum(i['lost_value'] for i in not_mayer), 2)
+            ws_grp.append([g_name, len(g_items), g_qty, g_val, g_pct, len(not_mayer), nm_val])
+        not_mayer_all = [x for x in filtered if x['in_mayer_catalog'] != 'Так']
+        ws_grp.append([
+            'РАЗОМ', len(filtered), sum(x['quantity'] for x in filtered),
+            round(total_val_all, 2), 100.0 if total_val_all > 0 else 0.0,
+            len(not_mayer_all), round(sum(x['lost_value'] for x in not_mayer_all), 2)
+        ])
+        style_excel_worksheet(
+            ws_grp,
+            header_fill_hex="0F172A",
+            currency_cols={4, 7},
+            pct_cols={5},
+            int_cols={2, 3, 6},
+            total_row_idx=len(sorted_grps) + 2
+        )
+
     output.seek(0)
     return send_file(
         output,
@@ -1868,6 +2016,7 @@ def import_lost_demand_excel():
     file = request.files.get('excel_file')
     default_status = request.form.get('default_status', 'lost').strip() or 'lost'
     skip_duplicates = request.form.get('skip_duplicates') == 'on'
+    update_existing = request.form.get('update_existing') == 'on'
     create_missing_clients = request.form.get('create_missing_clients') == 'on'
 
     if default_status not in ('lost', 'waiting', 'replaced'):
@@ -1926,6 +2075,7 @@ def import_lost_demand_excel():
         return default_status
 
     imported_count = 0
+    updated_count = 0
     skipped_count = 0
     unmatched_clients = []
 
@@ -1953,26 +2103,32 @@ def import_lost_demand_excel():
                 exact_client_map[cname.strip().lower()] = int(cid)
                 norm_client_map[normalize_client_name(cname)] = int(cid)
 
-        # Завантажуємо існуючі записи для захисту від дублікатів
-        existing_keys = set()
-        if skip_duplicates:
+        # Завантажуємо існуючі записи для захисту від дублікатів та оновлення
+        existing_by_full = {}
+        existing_by_short = {}
+        if skip_duplicates or update_existing:
             cursor.execute("""
-                SELECT COALESCE(created_at, ''), LOWER(COALESCE(article, '')),
+                SELECT id, COALESCE(created_at, ''), LOWER(COALESCE(article, '')),
                        COALESCE(quantity, 1), COALESCE(client_id, -1), LOWER(COALESCE(title, ''))
                 FROM lost_demand
             """)
             for r in cursor.fetchall():
-                existing_keys.add((r[0], r[1], int(r[2]), int(r[3]), r[4]))
+                rec_id = int(r[0])
+                full_k = (r[1], r[2], int(r[3]), int(r[4]), r[5])
+                short_k = (r[1], r[2], int(r[3]), int(r[4]))
+                existing_by_full[full_k] = rec_id
+                existing_by_short.setdefault(short_k, rec_id)
 
         fallback_date = datetime.now().strftime("%Y-%m-%d")
         today_str = datetime.now().strftime("%Y-%m-%d")
 
         for _, row in df.iterrows():
+            raw_date_col = get_col(row, ['Дата', 'created_at'])
             article = get_col(row, ['Артикул', 'Артикул / OEM', 'OEM', 'article'])
-            if not article or article.upper() == 'РАЗОМ':
+            if not article or article.upper() == 'РАЗОМ' or raw_date_col.upper() == 'РАЗОМ':
                 continue
 
-            created_at = parse_demand_date(get_col(row, ['Дата', 'created_at']), fallback_date)
+            created_at = parse_demand_date(raw_date_col, fallback_date)
             title = get_col(row, ['Назва / Бренд', 'Назва', 'Бренд', 'title'])
 
             raw_qty = get_col(row, ['К-сть', 'Кількість', 'quantity'])
@@ -1997,10 +2153,22 @@ def import_lost_demand_excel():
                 get_col(row, ['Виробник', 'Тип виробника', 'Оригінал / Замінник', 'manufacturer_type'])
             )
 
+            part_group = resolve_part_group(
+                get_col(row, ['Група запчастин', 'Група', 'part_group'])
+            )
+            machine_model_part_type = get_col(
+                row,
+                ['Моделі техніки та тип деталі', 'Моделі техніки / тип деталі', 'Моделі техніки', 'Тип деталі', 'machine_model_part_type']
+            )[:300]
+            if machine_model_part_type in ('-', '—'):
+                machine_model_part_type = ''
+
             status_val = map_status(get_col(row, ['Статус', 'status']))
             note_val = get_col(row, ['Коментар', 'Примітка', 'note'])
 
             client_name = get_col(row, ['Клієнт', 'Компанія', 'client'])
+            if client_name in ('-', '—'):
+                client_name = ''
             client_id = None
             if client_name:
                 client_id = exact_client_map.get(client_name.lower())
@@ -2025,16 +2193,36 @@ def import_lost_demand_excel():
                         note_val = f"{prefix} | {note_val}" if note_val else prefix
 
             dup_key = (created_at, article.lower(), qty_val, client_id if client_id is not None else -1, title.lower())
-            if skip_duplicates and dup_key in existing_keys:
-                skipped_count += 1
-                continue
+            short_key = (created_at, article.lower(), qty_val, client_id if client_id is not None else -1)
+            matched_id = existing_by_full.get(dup_key) or existing_by_short.get(short_key)
+
+            if matched_id is not None:
+                if update_existing:
+                    cursor.execute(
+                        """UPDATE lost_demand
+                           SET part_group = CASE WHEN %s != '' THEN %s ELSE part_group END,
+                               machine_model_part_type = CASE WHEN %s != '' THEN %s ELSE machine_model_part_type END,
+                               manufacturer_type = CASE WHEN %s != '' THEN %s ELSE manufacturer_type END,
+                               price_source = CASE WHEN %s != '' THEN %s ELSE price_source END
+                           WHERE id = %s""",
+                        (part_group, part_group, machine_model_part_type, machine_model_part_type,
+                         manufacturer_type, manufacturer_type, price_source, price_source, matched_id)
+                    )
+                    updated_count += 1
+                    continue
+                elif skip_duplicates:
+                    skipped_count += 1
+                    continue
 
             cursor.execute(
-                """INSERT INTO lost_demand (client_id, article, title, quantity, status, note, created_at, in_mayer_catalog, price, price_source, warehouse_ukraine, manufacturer_type)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                (client_id, article, title, qty_val, status_val, note_val, created_at, in_mayer_catalog, price_val, price_source, warehouse_ukraine, manufacturer_type)
+                """INSERT INTO lost_demand (client_id, article, title, quantity, status, note, created_at, in_mayer_catalog, price, price_source, warehouse_ukraine, manufacturer_type, part_group, machine_model_part_type)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                   RETURNING id""",
+                (client_id, article, title, qty_val, status_val, note_val, created_at, in_mayer_catalog, price_val, price_source, warehouse_ukraine, manufacturer_type, part_group, machine_model_part_type)
             )
-            existing_keys.add(dup_key)
+            new_id = int(cursor.fetchone()[0])
+            existing_by_full[dup_key] = new_id
+            existing_by_short.setdefault(short_key, new_id)
             imported_count += 1
 
         conn.commit()
@@ -2048,6 +2236,7 @@ def import_lost_demand_excel():
         'index',
         tab='demand',
         ld_imported=imported_count,
+        ld_updated=updated_count,
         ld_skipped=skipped_count,
         ld_unmatched=', '.join(unmatched_clients)
     ))
@@ -2557,12 +2746,16 @@ def client_detail(client_id):
         wh_ua = normalize_yes_no(ld_item.get('warehouse_ukraine')) if in_c == 'Так' else 'Ні'
         p_src = str(ld_item.get('price_source') or '').strip()
         m_type = normalize_manufacturer_type(ld_item.get('manufacturer_type'))
+        p_grp = str(ld_item.get('part_group') or '').strip()
+        m_model = str(ld_item.get('machine_model_part_type') or '').strip()
         ld_item['quantity'] = q_i
         ld_item['price'] = p_f
         ld_item['in_mayer_catalog'] = in_c
         ld_item['warehouse_ukraine'] = wh_ua
         ld_item['price_source'] = p_src
         ld_item['manufacturer_type'] = m_type
+        ld_item['part_group'] = p_grp
+        ld_item['machine_model_part_type'] = m_model
         ld_item['lost_value'] = round(q_i * p_f, 2)
         client_lost_demand.append(ld_item)
 
@@ -2598,6 +2791,7 @@ def client_detail(client_id):
         client=client, 
         history=history, 
         client_lost_demand=client_lost_demand, 
+        part_groups_presets=LOST_DEMAND_PART_GROUPS,
         json_events_by_date=json_events_by_date,
         deal_count=deal_count,
         auto_deal_count=auto_deal_count,
