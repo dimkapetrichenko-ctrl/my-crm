@@ -252,6 +252,15 @@ def resolve_price_source(select_val, custom_val=''):
     return sel
 
 
+def normalize_manufacturer_type(val):
+    s = str(val or '').strip().lower()
+    if s in ('оригінал', 'оригинал', 'original', 'oem'):
+        return 'Оригінал'
+    if s in ('замінник', 'заменитель', 'аналог', 'aftermarket', 'replacement'):
+        return 'Замінник'
+    return ''
+
+
 def style_excel_worksheet(ws, header_fill_hex="1F2937", currency_cols=None, pct_cols=None, int_cols=None, total_row_idx=None):
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
     from openpyxl.utils import get_column_letter
@@ -610,6 +619,7 @@ def init_db():
             price NUMERIC(12, 2) DEFAULT 0,
             price_source TEXT DEFAULT '',
             warehouse_ukraine TEXT DEFAULT 'Ні',
+            manufacturer_type TEXT DEFAULT '',
             FOREIGN KEY (client_id) REFERENCES clients (id) ON DELETE CASCADE
         )
     ''')
@@ -624,6 +634,8 @@ def init_db():
         cursor.execute("ALTER TABLE lost_demand ADD COLUMN price_source TEXT DEFAULT '';")
     if 'warehouse_ukraine' not in existing_ld_columns:
         cursor.execute("ALTER TABLE lost_demand ADD COLUMN warehouse_ukraine TEXT DEFAULT 'Ні';")
+    if 'manufacturer_type' not in existing_ld_columns:
+        cursor.execute("ALTER TABLE lost_demand ADD COLUMN manufacturer_type TEXT DEFAULT '';")
 
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS notes (
@@ -804,12 +816,14 @@ def index():
         in_cat = normalize_yes_no(item.get('in_mayer_catalog'))
         wh_ua = normalize_yes_no(item.get('warehouse_ukraine')) if in_cat == 'Так' else 'Ні'
         price_src = str(item.get('price_source') or '').strip()
+        m_type = normalize_manufacturer_type(item.get('manufacturer_type'))
         lost_val = round(qty_i * price_f, 2)
         item['quantity'] = qty_i
         item['price'] = round(price_f, 2)
         item['in_mayer_catalog'] = in_cat
         item['warehouse_ukraine'] = wh_ua
         item['price_source'] = price_src
+        item['manufacturer_type'] = m_type
         item['lost_value'] = lost_val
         lost_demand_list.append(item)
 
@@ -1514,6 +1528,7 @@ def add_lost_demand():
         request.form.get('price_source', ''),
         request.form.get('price_source_custom', '')
     )
+    manufacturer_type = normalize_manufacturer_type(request.form.get('manufacturer_type', ''))
     redirect_to = request.form.get('redirect_to', '').strip()
     
     try:
@@ -1527,9 +1542,9 @@ def add_lost_demand():
         created_at = datetime.now().strftime("%Y-%m-%d %H:%M")
         
         cursor.execute(
-            """INSERT INTO lost_demand (client_id, article, title, quantity, status, note, created_at, in_mayer_catalog, price, price_source, warehouse_ukraine)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-            (int(client_id) if client_id.isdigit() else None, article, title, qty_val, status, note, created_at, in_mayer_catalog, price_val, price_source, warehouse_ukraine)
+            """INSERT INTO lost_demand (client_id, article, title, quantity, status, note, created_at, in_mayer_catalog, price, price_source, warehouse_ukraine, manufacturer_type)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            (int(client_id) if client_id.isdigit() else None, article, title, qty_val, status, note, created_at, in_mayer_catalog, price_val, price_source, warehouse_ukraine, manufacturer_type)
         )
         conn.commit()
         cursor.close()
@@ -1558,6 +1573,7 @@ def edit_lost_demand(demand_id):
         request.form.get('price_source', ''),
         request.form.get('price_source_custom', '')
     )
+    manufacturer_type = normalize_manufacturer_type(request.form.get('manufacturer_type', ''))
 
     try:
         qty_val = max(1, int(quantity))
@@ -1570,9 +1586,9 @@ def edit_lost_demand(demand_id):
         cursor.execute(
             """UPDATE lost_demand
                SET article = %s, title = %s, quantity = %s, note = %s,
-                   in_mayer_catalog = %s, price = %s, price_source = %s, warehouse_ukraine = %s
+                   in_mayer_catalog = %s, price = %s, price_source = %s, warehouse_ukraine = %s, manufacturer_type = %s
                WHERE id = %s""",
-            (article, title, qty_val, note, in_mayer_catalog, price_val, price_source, warehouse_ukraine, demand_id)
+            (article, title, qty_val, note, in_mayer_catalog, price_val, price_source, warehouse_ukraine, manufacturer_type, demand_id)
         )
         conn.commit()
         cursor.close()
@@ -1652,6 +1668,26 @@ def update_lost_demand_price_source(demand_id):
         return jsonify({'success': False, 'message': str(e)}), 500
 
 
+@app.route('/update_lost_demand_manufacturer/<int:demand_id>', methods=['POST'])
+@login_required
+def update_lost_demand_manufacturer(demand_id):
+    data = request.get_json(silent=True) or {}
+    new_type = normalize_manufacturer_type(data.get('manufacturer_type', ''))
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE lost_demand SET manufacturer_type = %s WHERE id = %s",
+            (new_type, demand_id)
+        )
+        conn.commit()
+        cursor.close()
+        conn.close()
+        return jsonify({'success': True, 'id': demand_id, 'manufacturer_type': new_type})
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
 @app.route('/delete_lost_demand/<int:demand_id>', methods=['POST'])
 @login_required
 def delete_lost_demand(demand_id):
@@ -1675,6 +1711,7 @@ def export_lost_demand_excel():
     in_catalog_filter = request.args.get('in_catalog', '').strip()
     warehouse_filter = request.args.get('warehouse_ukraine', '').strip()
     price_source_filter = request.args.get('price_source', '').strip()
+    manufacturer_filter = request.args.get('manufacturer_type', '').strip()
 
     conn = get_db_connection()
     cur = conn.cursor(cursor_factory=DictCursor)
@@ -1695,6 +1732,7 @@ def export_lost_demand_excel():
         in_cat = normalize_yes_no(r.get('in_mayer_catalog'))
         wh_ua = normalize_yes_no(r.get('warehouse_ukraine')) if in_cat == 'Так' else ''
         price_src = str(r.get('price_source') or '').strip()
+        m_type = normalize_manufacturer_type(r.get('manufacturer_type'))
         qty_i = int(r.get('quantity') or 0)
         price_f = round(float(r.get('price') or 0.0), 2)
         lost_val = round(qty_i * price_f, 2)
@@ -1714,8 +1752,15 @@ def export_lost_demand_excel():
             else:
                 if price_src != price_source_filter:
                     continue
+        if manufacturer_filter:
+            if manufacturer_filter == '__none__':
+                if m_type != '':
+                    continue
+            else:
+                if m_type != manufacturer_filter:
+                    continue
         if search_q:
-            haystack = f"{r.get('article') or ''} {r.get('title') or ''} {r.get('client_name') or ''} {r.get('note') or ''} {price_src}".lower()
+            haystack = f"{r.get('article') or ''} {r.get('title') or ''} {r.get('client_name') or ''} {r.get('note') or ''} {price_src} {m_type}".lower()
             if search_q not in haystack:
                 continue
 
@@ -1729,6 +1774,7 @@ def export_lost_demand_excel():
             'warehouse_ukraine': wh_ua if in_cat == 'Так' else '—',
             'price': price_f,
             'price_source': price_src or '—',
+            'manufacturer_type': m_type or '—',
             'lost_value': lost_val,
             'note': r.get('note') or ''
         })
@@ -1743,7 +1789,7 @@ def export_lost_demand_excel():
         headers = [
             'Дата', 'Артикул', 'Назва / Бренд', 'Клієнт', 'К-сть',
             'Каталог MAYER', 'Склад Україна', 'Ціна, EUR', 'Джерело ціни',
-            'Вартість упущеної вигоди, EUR', 'Коментар'
+            'Виробник', 'Вартість упущеної вигоди, EUR', 'Коментар'
         ]
         ws.append(headers)
 
@@ -1758,6 +1804,7 @@ def export_lost_demand_excel():
                 item['warehouse_ukraine'],
                 item['price'],
                 item['price_source'],
+                item['manufacturer_type'],
                 f"=E{row_idx}*H{row_idx}",
                 item['note']
             ])
@@ -1769,15 +1816,15 @@ def export_lost_demand_excel():
             ws.append([
                 'РАЗОМ', '', f'Позицій: {len(filtered)}', '',
                 f"=SUM(E2:E{last_data_row})",
-                '', '', '', '',
-                f"=SUM(J2:J{last_data_row})",
+                '', '', '', '', '',
+                f"=SUM(K2:K{last_data_row})",
                 ''
             ])
 
         style_excel_worksheet(
             ws,
             header_fill_hex="991B1B",
-            currency_cols={8, 10},
+            currency_cols={8, 11},
             int_cols={5},
             total_row_idx=total_row_idx
         )
@@ -1946,6 +1993,10 @@ def import_lost_demand_excel():
             if price_source in ('-', '—'):
                 price_source = ''
 
+            manufacturer_type = normalize_manufacturer_type(
+                get_col(row, ['Виробник', 'Тип виробника', 'Оригінал / Замінник', 'manufacturer_type'])
+            )
+
             status_val = map_status(get_col(row, ['Статус', 'status']))
             note_val = get_col(row, ['Коментар', 'Примітка', 'note'])
 
@@ -1979,9 +2030,9 @@ def import_lost_demand_excel():
                 continue
 
             cursor.execute(
-                """INSERT INTO lost_demand (client_id, article, title, quantity, status, note, created_at, in_mayer_catalog, price, price_source, warehouse_ukraine)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                (client_id, article, title, qty_val, status_val, note_val, created_at, in_mayer_catalog, price_val, price_source, warehouse_ukraine)
+                """INSERT INTO lost_demand (client_id, article, title, quantity, status, note, created_at, in_mayer_catalog, price, price_source, warehouse_ukraine, manufacturer_type)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                (client_id, article, title, qty_val, status_val, note_val, created_at, in_mayer_catalog, price_val, price_source, warehouse_ukraine, manufacturer_type)
             )
             existing_keys.add(dup_key)
             imported_count += 1
@@ -2505,11 +2556,13 @@ def client_detail(client_id):
         in_c = normalize_yes_no(ld_item.get('in_mayer_catalog'))
         wh_ua = normalize_yes_no(ld_item.get('warehouse_ukraine')) if in_c == 'Так' else 'Ні'
         p_src = str(ld_item.get('price_source') or '').strip()
+        m_type = normalize_manufacturer_type(ld_item.get('manufacturer_type'))
         ld_item['quantity'] = q_i
         ld_item['price'] = p_f
         ld_item['in_mayer_catalog'] = in_c
         ld_item['warehouse_ukraine'] = wh_ua
         ld_item['price_source'] = p_src
+        ld_item['manufacturer_type'] = m_type
         ld_item['lost_value'] = round(q_i * p_f, 2)
         client_lost_demand.append(ld_item)
 
