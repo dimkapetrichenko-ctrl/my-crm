@@ -603,7 +603,14 @@
                             </select>
                             <input type="text" name="price_source_custom" id="cli_ld_price_source_custom" class="form-control form-control-sm mt-1" style="display: none;" placeholder="Впишіть джерело ціни...">
                         </div>
-                        <div class="col-12">
+                        <div class="col-md-4">
+                            <select name="manufacturer_type" class="form-select form-select-sm fw-semibold" title="Виробник (Оригінал / Замінник)">
+                                <option value="" selected>🏭 Виробник...</option>
+                                <option value="Оригінал">⭐ Оригінал</option>
+                                <option value="Замінник">⚙️ Замінник</option>
+                            </select>
+                        </div>
+                        <div class="col-md-8">
                             <input type="text" name="note" class="form-control form-control-sm" placeholder="Коментар (напр: запропонував аналог 428311 за 160€)">
                         </div>
                     </div>
@@ -632,6 +639,11 @@
                                     {% endif %}
                                     {% if item.price_source %}
                                         <span class="badge bg-warning-subtle text-dark border border-warning-subtle" style="font-size: 0.68rem;">🏷️ {{ item.price_source }}</span>
+                                    {% endif %}
+                                    {% if item.manufacturer_type == 'Оригінал' %}
+                                        <span class="badge bg-info-subtle text-dark border border-info-subtle" style="font-size: 0.68rem;">⭐ Оригінал</span>
+                                    {% elif item.manufacturer_type == 'Замінник' %}
+                                        <span class="badge bg-secondary-subtle text-dark border border-secondary-subtle" style="font-size: 0.68rem;">⚙️ Замінник</span>
                                     {% endif %}
                                     <div class="small text-dark mt-0.5">
                                         Ціна: <strong class="font-monospace">{{ "{:,.2f}".format(item.price or 0) }} €</strong> ·
@@ -683,7 +695,18 @@
                                             <input type="text" name="price_source_custom" id="edit-ld-ps-custom-{{ item.id }}" class="form-control form-control-sm mt-1" value="{{ item.price_source if is_custom_src else '' }}" style="display: {% if is_custom_src %}block{% else %}none{% endif %};" placeholder="Джерело вручну...">
                                         </div>
                                     </div>
-                                    <input type="text" name="note" class="form-control form-control-sm mb-1" value="{{ item.note or '' }}" placeholder="Коментар">
+                                    <div class="row g-1 mb-1">
+                                        <div class="col-4">
+                                            <select name="manufacturer_type" class="form-select form-select-sm fw-semibold">
+                                                <option value="" {% if not item.manufacturer_type %}selected{% endif %}>🏭 Виробник...</option>
+                                                <option value="Оригінал" {% if item.manufacturer_type == 'Оригінал' %}selected{% endif %}>⭐ Оригінал</option>
+                                                <option value="Замінник" {% if item.manufacturer_type == 'Замінник' %}selected{% endif %}>⚙️ Замінник</option>
+                                            </select>
+                                        </div>
+                                        <div class="col-8">
+                                            <input type="text" name="note" class="form-control form-control-sm" value="{{ item.note or '' }}" placeholder="Коментар">
+                                        </div>
+                                    </div>
                                     <button type="submit" class="btn btn-xs btn-success py-0 px-2 fw-bold">💾 Оновити</button>
                                     <button type="button" class="btn btn-xs btn-secondary py-0 px-2" onclick="document.getElementById('edit-ld-{{ item.id }}').style.display='none';">Скасувати</button>
                                 </form>
