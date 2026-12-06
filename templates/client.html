@@ -510,43 +510,6 @@
 
     <!-- ПРАВА КОЛОНКА -->
     <div class="col-md-7">
-        <div id="quick_sale_card" class="card shadow-sm mb-3 border-success" style="display: none;">
-            <div class="card-header bg-success text-white py-1.5 fw-bold d-flex justify-content-between align-items-center">
-                <span>💰 Швидка фіксація продажу / оплати</span>
-                <span class="badge bg-white text-success font-monospace">+ В річний план</span>
-            </div>
-            <div class="card-body p-2.5 bg-light-subtle" style="font-size: 0.85rem;">
-                <form action="/add_quick_sale/{{ client.id }}" method="POST">
-                    <div class="row g-2">
-                        <div class="col-md-3">
-                            <label class="form-label mb-0 small text-muted">Сума, EUR *</label>
-                            <input type="number" step="0.01" name="amount" class="form-control form-control-sm fw-bold text-success" placeholder="0.00 €" required>
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label mb-0 small text-muted">№ Рахунку / ТТН</label>
-                            <input type="text" name="invoice_no" class="form-control form-control-sm" placeholder="напр: FV-2026/08">
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label mb-0 small text-muted">Дата оплати</label>
-                            <input type="date" name="payment_date" class="form-control form-control-sm">
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label mb-0 small text-muted">Контроль отримання</label>
-                            <select name="next_action_days" class="form-select form-select-sm">
-                                <option value="5">через 5 днів</option>
-                                <option value="7" selected>через 7 днів</option>
-                                <option value="10">через 10 днів</option>
-                                <option value="14">через 14 днів</option>
-                            </select>
-                        </div>
-                    </div>
-                    <button type="submit" class="btn btn-sm btn-success fw-bold w-100 mt-2 shadow-xs">
-                        🚀 Зафіксувати успішний продаж і запланувати дзвінок-контроль
-                    </button>
-                </form>
-            </div>
-        </div>
-
         <!-- БЛОК ІНВОЙСІВ КЛІЄНТА (PDF / ВРУЧНУ) + ПОРІВНЯННЯ З УПУЩЕНИМ ПОПИТОМ -->
         <div class="card shadow-sm mb-3 border-primary">
             <div class="card-header bg-primary text-white py-1.5 fw-bold d-flex justify-content-between align-items-center flex-wrap gap-1">
@@ -1323,15 +1286,12 @@
     function toggleDealStageVisibility() {
         const interestSelect = document.getElementById('client_interest_level');
         const dealContainer = document.getElementById('deal_stage_container');
-        const quickSaleCard = document.getElementById('quick_sale_card');
         const stageSelect = document.getElementById('client_deal_stage');
 
         if (interestSelect && interestSelect.value === 'зацікавленість') {
             if (dealContainer) dealContainer.style.display = 'block';
-            if (quickSaleCard) quickSaleCard.style.display = 'block';
         } else {
             if (dealContainer) dealContainer.style.display = 'none';
-            if (quickSaleCard) quickSaleCard.style.display = 'none';
             if (stageSelect) stageSelect.value = 'none';
         }
     }
