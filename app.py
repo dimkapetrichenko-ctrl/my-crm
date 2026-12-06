@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import base64
 import psycopg2
 from psycopg2.extras import DictCursor
 from flask import Flask, render_template, request, redirect, url_for, session, send_file, jsonify
@@ -59,7 +60,7 @@ def get_db_connection():
     return conn
 
 
-def calculate_clients_abc(conn, metric='actual', month_filter='', country_filter='',
+def calculate_clients_abc(conn, metric='actual', month_filter='', year_filter='', country_filter='',
                           countries_filter='', buyer_type_filter='', channel_filter='',
                           interest_filter='', deal_stage_filter='', brand_filter='',
                           status_filter='all', threshold_a=80.0, threshold_b=95.0):
@@ -68,6 +69,9 @@ def calculate_clients_abc(conn, metric='actual', month_filter='', country_filter
 
     join_cond = "c.id = sp.client_id"
     params = []
+    if year_filter and str(year_filter).isdigit():
+        join_cond += " AND COALESCE(sp.plan_year, 2026) = %s"
+        params.append(int(year_filter))
     if month_filter:
         join_cond += " AND sp.month_name = %s"
         params.append(month_filter)
@@ -131,7 +135,7 @@ def calculate_clients_abc(conn, metric='actual', month_filter='', country_filter
         amt = float(r['total_sum'] or 0)
         auto_deals = int(r['auto_deals_count'] or 0)
         raw_manual_deals = r['manual_deals_count']
-        if not month_filter and raw_manual_deals is not None:
+        if not month_filter and not year_filter and raw_manual_deals is not None:
             deals_count = max(0, int(raw_manual_deals))
             is_manual_deals = True
         else:
@@ -283,6 +287,325 @@ def resolve_part_group(select_val, custom_val=''):
     if val in ('-', '—'):
         return ''
     return val[:180]
+
+
+UKR_MONTHS_LIST = [
+    "Січень", "Лютий", "Березень", "Квітень", "Травень", "Червень",
+    "Липень", "Серпень", "Вересень", "Жовтень", "Листопад", "Грудень"
+]
+
+
+def parse_float_eu(val, default=0.0):
+    if val is None:
+        return default
+    s = str(val).strip().replace('\xa0', '').replace(' ', '').replace('€', '').replace('EUR', '').replace('eur', '')
+    if not s:
+        return default
+    if ',' in s and '.' in s:
+        if s.rfind(',') > s.rfind('.'):
+            s = s.replace('.', '').replace(',', '.')
+        else:
+            s = s.replace(',', '')
+    elif ',' in s:
+        s = s.replace(',', '.')
+    try:
+        return float(s)
+    except Exception:
+        return default
+
+
+def normalize_oem_article(code):
+    s = (code or '').strip().upper()
+    s = re.sub(r'[-_\s]?M$', '', s)
+    return s
+
+
+def parse_mayer_invoice_pdf_text(layout_text):
+    result = {
+        'invoice_number': '',
+        'invoice_date': '',
+        'buyer_name': '',
+        'total_amount': 0.0,
+        'vat_pct': 0.0,
+        'items': []
+    }
+    if not layout_text:
+        return result
+
+    m_inv = re.search(
+        r'Invoice\s*(?:№|No\.?|#)?\s*:?\s*([A-Za-z0-9/\-]+)\s+(?:dd|dated|from)?\s*(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})',
+        layout_text, re.IGNORECASE
+    )
+    if m_inv:
+        result['invoice_number'] = m_inv.group(1).strip()
+        raw_dt = m_inv.group(2).strip()
+        parts = re.split(r'[./-]', raw_dt)
+        if len(parts) == 3:
+            d, m, y = parts[0].zfill(2), parts[1].zfill(2), parts[2]
+            if len(y) == 2:
+                y = '20' + y
+            result['invoice_date'] = f"{y}-{m}-{d}"
+    else:
+        m_num = re.search(r'Invoice\s*(?:№|No\.?|#)\s*:?\s*([A-Za-z0-9/\-]+)', layout_text, re.IGNORECASE)
+        if m_num:
+            result['invoice_number'] = m_num.group(1).strip()
+        m_dt = re.search(r'(?:Date|dd)\s*:?\s*(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2})', layout_text, re.IGNORECASE)
+        if m_dt:
+            raw_dt = m_dt.group(1).strip()
+            if re.match(r'^\d{4}-\d{2}-\d{2}$', raw_dt):
+                result['invoice_date'] = raw_dt
+            else:
+                parts = re.split(r'[./-]', raw_dt)
+                if len(parts) == 3:
+                    d, m, y = parts[0].zfill(2), parts[1].zfill(2), parts[2]
+                    if len(y) == 2:
+                        y = '20' + y
+                    result['invoice_date'] = f"{y}-{m}-{d}"
+
+    m_buyer = re.search(r'The Buyer\s+([^\n]+)', layout_text, re.IGNORECASE)
+    if m_buyer:
+        result['buyer_name'] = m_buyer.group(1).strip()
+
+    m_tot = re.search(r'TOTAL\s+GROSS\s+VALUES,\s*EUR\s*:?\s*([\d\s.,]+)', layout_text, re.IGNORECASE)
+    if not m_tot:
+        m_tot = re.search(r'TOTAL\s+VALUES,\s*EUR\s*:?\s*([\d\s.,]+)', layout_text, re.IGNORECASE)
+    if m_tot:
+        result['total_amount'] = round(parse_float_eu(m_tot.group(1)), 2)
+
+    m_vat = re.search(r'VAT,\s*%\s*:?\s*([\d.,]+)', layout_text, re.IGNORECASE)
+    if m_vat:
+        result['vat_pct'] = parse_float_eu(m_vat.group(1))
+
+    lines = layout_text.splitlines()
+    in_table = False
+    for line in lines:
+        if re.search(r'ITEM\s+NO\.?', line, re.IGNORECASE) and re.search(r'DESCRIPTION', line, re.IGNORECASE):
+            in_table = True
+            continue
+        if in_table and re.search(r'TOTAL\s+(?:VALUES|GROSS|BOXES|AMOUNT)', line, re.IGNORECASE):
+            break
+        if not in_table:
+            continue
+        stripped = line.strip()
+        if not stripped or re.match(r'^EUR/PCS$', stripped, re.IGNORECASE):
+            continue
+
+        m_row = re.match(r'^\s*(\d+)\s{2,}(.+)$', line)
+        if not m_row:
+            continue
+
+        item_no = int(m_row.group(1))
+        rest = m_row.group(2).strip()
+        cols = [c.strip() for c in re.split(r'\s{2,}', rest) if c.strip()]
+        if len(cols) < 4:
+            continue
+
+        vat_idx = None
+        for idx, tok in enumerate(cols):
+            if re.match(r'^\d+(?:[.,]\d+)?%$', tok):
+                vat_idx = idx
+                break
+
+        if vat_idx is not None and vat_idx >= 2:
+            left_cols = cols[:vat_idx]
+            right_cols = cols[vat_idx + 1:]
+            qty = parse_float_eu(left_cols[-1], 1.0)
+            pre_qty = left_cols[:-1]
+
+            if len(right_cols) >= 3:
+                unit_price = parse_float_eu(right_cols[-2], 0.0)
+                amount = parse_float_eu(right_cols[-1], 0.0)
+            elif len(right_cols) == 2:
+                unit_price = parse_float_eu(right_cols[0], 0.0)
+                amount = parse_float_eu(right_cols[1], 0.0)
+            elif len(right_cols) == 1:
+                amount = parse_float_eu(right_cols[0], 0.0)
+                unit_price = round(amount / qty, 2) if qty > 0 else amount
+            else:
+                unit_price, amount = 0.0, 0.0
+
+            code = ''
+            hs_code = ''
+            description = ''
+            if len(pre_qty) >= 3:
+                code = pre_qty[0]
+                hs_code = pre_qty[1]
+                description = ' '.join(pre_qty[2:])
+            elif len(pre_qty) == 2:
+                if re.match(r'^[A-Za-z0-9\-/]+$', pre_qty[0]) and len(pre_qty[0]) <= 24:
+                    code = pre_qty[0]
+                    description = pre_qty[1]
+                else:
+                    description = ' '.join(pre_qty)
+            elif len(pre_qty) == 1:
+                description = pre_qty[0]
+
+            desc_low = description.lower()
+            is_service = (not code) or any(
+                kw in desc_low for kw in ['transport', 'freight', 'delivery', 'shipping', 'forwarding', 'доставк', 'перевезен']
+            )
+
+            result['items'].append({
+                'item_no': item_no,
+                'article': code,
+                'oem_article': normalize_oem_article(code),
+                'hs_code': hs_code,
+                'description': description,
+                'quantity': round(qty, 2),
+                'unit_price': round(unit_price, 2),
+                'amount': round(amount, 2),
+                'is_service': is_service
+            })
+
+    if result['total_amount'] == 0.0 and result['items']:
+        result['total_amount'] = round(sum(i['amount'] for i in result['items']), 2)
+
+    return result
+
+
+def parse_invoice_pdf_via_gemini(pdf_bytes):
+    if not GEMINI_API_KEY:
+        return None
+    try:
+        b64_data = base64.b64encode(pdf_bytes).decode('ascii')
+        prompt = """Extract invoice data from this PDF commercial invoice.
+Return ONLY valid JSON without markdown fences in this exact format:
+{
+  "invoice_number": "202611251",
+  "invoice_date": "YYYY-MM-DD",
+  "buyer_name": "Buyer Company Name",
+  "total_amount": 215.40,
+  "vat_pct": 0,
+  "items": [
+    {
+      "item_no": 1,
+      "article": "419003-M",
+      "hs_code": "7307298090",
+      "description": "419003-M Bushing",
+      "quantity": 15,
+      "unit_price": 3.00,
+      "amount": 45.00,
+      "is_service": false
+    }
+  ]
+}
+Set is_service=true for shipping/transportation/freight/delivery lines."""
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={str(GEMINI_API_KEY).strip()}"
+        payload = {
+            "contents": [{
+                "parts": [
+                    {"inline_data": {"mime_type": "application/pdf", "data": b64_data}},
+                    {"text": prompt}
+                ]
+            }],
+            "generationConfig": {"temperature": 0.0}
+        }
+        res = requests.post(url, json=payload, timeout=25)
+        res_data = res.json()
+        if 'candidates' not in res_data:
+            return None
+        raw_txt = res_data['candidates'][0]['content']['parts'][0]['text']
+        raw_txt = raw_txt.replace('```json', '').replace('```', '').strip()
+        data = json.loads(raw_txt)
+        parsed_items = []
+        for idx, it in enumerate(data.get('items') or [], 1):
+            code = str(it.get('article') or '').strip()
+            desc = str(it.get('description') or '').strip()
+            qty = parse_float_eu(it.get('quantity'), 1.0)
+            u_price = parse_float_eu(it.get('unit_price'), 0.0)
+            amt = parse_float_eu(it.get('amount'), round(qty * u_price, 2))
+            is_srv = bool(it.get('is_service')) or (not code) or any(
+                kw in desc.lower() for kw in ['transport', 'freight', 'delivery', 'shipping', 'forwarding']
+            )
+            parsed_items.append({
+                'item_no': int(it.get('item_no') or idx),
+                'article': code,
+                'oem_article': normalize_oem_article(code),
+                'hs_code': str(it.get('hs_code') or '').strip(),
+                'description': desc,
+                'quantity': round(qty, 2),
+                'unit_price': round(u_price, 2),
+                'amount': round(amt, 2),
+                'is_service': is_srv
+            })
+        return {
+            'invoice_number': str(data.get('invoice_number') or '').strip(),
+            'invoice_date': str(data.get('invoice_date') or '').strip(),
+            'buyer_name': str(data.get('buyer_name') or '').strip(),
+            'total_amount': round(parse_float_eu(data.get('total_amount'), sum(i['amount'] for i in parsed_items)), 2),
+            'vat_pct': parse_float_eu(data.get('vat_pct'), 0.0),
+            'items': parsed_items
+        }
+    except Exception as e:
+        print(f"❌ Помилка Gemini-парсингу PDF: {e}")
+        return None
+
+
+def parse_mayer_invoice_pdf_bytes(pdf_bytes, filename=''):
+    parsed = None
+    try:
+        from pypdf import PdfReader
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        layout_parts = []
+        for page in reader.pages:
+            try:
+                layout_parts.append(page.extract_text(extraction_mode="layout") or "")
+            except TypeError:
+                layout_parts.append(page.extract_text() or "")
+        layout_text = "\n".join(layout_parts)
+        parsed = parse_mayer_invoice_pdf_text(layout_text)
+    except Exception as e:
+        print(f"⚠️ pypdf парсинг недоступний або не вдався ({e}), пробуємо Gemini...")
+
+    if (not parsed or not parsed.get('items')) and GEMINI_API_KEY:
+        ai_parsed = parse_invoice_pdf_via_gemini(pdf_bytes)
+        if ai_parsed and (ai_parsed.get('items') or ai_parsed.get('total_amount', 0) > 0):
+            parsed = ai_parsed
+
+    if not parsed:
+        parsed = {
+            'invoice_number': '',
+            'invoice_date': '',
+            'buyer_name': '',
+            'total_amount': 0.0,
+            'vat_pct': 0.0,
+            'items': []
+        }
+
+    if not parsed.get('invoice_number') and filename:
+        parsed['invoice_number'] = os.path.splitext(os.path.basename(filename))[0]
+    if not parsed.get('invoice_date'):
+        parsed['invoice_date'] = datetime.now().strftime("%Y-%m-%d")
+
+    goods_sum = round(sum(i['amount'] for i in parsed['items'] if not i.get('is_service')), 2)
+    ship_sum = round(sum(i['amount'] for i in parsed['items'] if i.get('is_service')), 2)
+    if parsed['total_amount'] <= 0 and (goods_sum + ship_sum) > 0:
+        parsed['total_amount'] = round(goods_sum + ship_sum, 2)
+    elif goods_sum == 0 and ship_sum == 0 and parsed['total_amount'] > 0:
+        goods_sum = parsed['total_amount']
+
+    parsed['goods_amount'] = goods_sum
+    parsed['shipping_amount'] = ship_sum
+    return parsed
+
+
+def recalculate_invoice_totals(cursor, invoice_id):
+    cursor.execute("""
+        SELECT
+            COALESCE(SUM(CASE WHEN is_service IS NOT TRUE THEN amount ELSE 0 END), 0),
+            COALESCE(SUM(CASE WHEN is_service IS TRUE THEN amount ELSE 0 END), 0),
+            COALESCE(SUM(amount), 0)
+        FROM client_invoice_items
+        WHERE invoice_id = %s
+    """, (invoice_id,))
+    row = cursor.fetchone()
+    g_amt = round(float(row[0] or 0), 2)
+    s_amt = round(float(row[1] or 0), 2)
+    t_amt = round(float(row[2] or 0), 2)
+    cursor.execute(
+        "UPDATE client_invoices SET goods_amount = %s, shipping_amount = %s, total_amount = %s WHERE id = %s",
+        (g_amt, s_amt, t_amt, invoice_id)
+    )
 
 
 def style_excel_worksheet(ws, header_fill_hex="1F2937", currency_cols=None, pct_cols=None, int_cols=None, total_row_idx=None):
@@ -625,6 +948,52 @@ def init_db():
             month_name TEXT,
             actual_amount NUMERIC(12, 2) DEFAULT 0,
             payment_date TEXT,
+            plan_year INTEGER DEFAULT 2026,
+            FOREIGN KEY (client_id) REFERENCES clients (id) ON DELETE CASCADE
+        )
+    ''')
+
+    cursor.execute("SELECT column_name FROM information_schema.columns WHERE table_name='sales_plans'")
+    existing_sp_columns = [row[0] for row in cursor.fetchall()]
+    if 'plan_year' not in existing_sp_columns:
+        cursor.execute("ALTER TABLE sales_plans ADD COLUMN plan_year INTEGER DEFAULT 2026;")
+    cursor.execute("UPDATE sales_plans SET plan_year = 2026 WHERE plan_year IS NULL;")
+
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS client_invoices (
+            id SERIAL PRIMARY KEY,
+            client_id INTEGER NOT NULL,
+            invoice_number TEXT NOT NULL,
+            invoice_date TEXT,
+            buyer_name TEXT,
+            total_amount NUMERIC(12, 2) DEFAULT 0,
+            goods_amount NUMERIC(12, 2) DEFAULT 0,
+            shipping_amount NUMERIC(12, 2) DEFAULT 0,
+            vat_pct NUMERIC(6, 2) DEFAULT 0,
+            currency TEXT DEFAULT 'EUR',
+            file_name TEXT,
+            note TEXT,
+            created_at TEXT,
+            FOREIGN KEY (client_id) REFERENCES clients (id) ON DELETE CASCADE
+        )
+    ''')
+
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS client_invoice_items (
+            id SERIAL PRIMARY KEY,
+            invoice_id INTEGER NOT NULL,
+            client_id INTEGER NOT NULL,
+            item_no INTEGER DEFAULT 1,
+            article TEXT,
+            oem_article TEXT,
+            hs_code TEXT,
+            description TEXT,
+            quantity NUMERIC(12, 2) DEFAULT 1,
+            unit_price NUMERIC(12, 2) DEFAULT 0,
+            amount NUMERIC(12, 2) DEFAULT 0,
+            is_service BOOLEAN DEFAULT FALSE,
+            part_group TEXT DEFAULT '',
+            FOREIGN KEY (invoice_id) REFERENCES client_invoices (id) ON DELETE CASCADE,
             FOREIGN KEY (client_id) REFERENCES clients (id) ON DELETE CASCADE
         )
     ''')
@@ -734,6 +1103,9 @@ def index():
     interest_filter = request.args.get('interest', '').strip()
     country_filter = request.args.get('country', '').strip()
     finance_month_filter = request.args.get('finance_month', '').strip()
+    finance_year_filter = request.args.get('finance_year', str(datetime.now().year)).strip()
+    if finance_year_filter not in ('2026', '2027', '2028', 'all'):
+        finance_year_filter = str(datetime.now().year)
     status_view = request.args.get('status_view', 'active').strip()
     
     conn = get_db_connection()
@@ -793,16 +1165,21 @@ def index():
     dict_cursor = conn.cursor(cursor_factory=DictCursor)
     finance_sql = """
         SELECT sp.id, sp.client_id, sp.planned_amount, sp.month_name, sp.actual_amount, sp.payment_date,
+               COALESCE(sp.plan_year, 2026) as plan_year,
                c.name as client_name, c.country as client_country
         FROM sales_plans sp
         JOIN clients c ON sp.client_id = c.id
+        WHERE 1=1
     """
     finance_params = []
+    if finance_year_filter != 'all' and finance_year_filter.isdigit():
+        finance_sql += " AND COALESCE(sp.plan_year, 2026) = %s"
+        finance_params.append(int(finance_year_filter))
     if finance_month_filter:
-        finance_sql += " WHERE sp.month_name = %s"
+        finance_sql += " AND sp.month_name = %s"
         finance_params.append(finance_month_filter)
         
-    finance_sql += " ORDER BY sp.id DESC"
+    finance_sql += " ORDER BY COALESCE(sp.plan_year, 2026) DESC, sp.id DESC"
     dict_cursor.execute(finance_sql, finance_params)
     finance_rows = dict_cursor.fetchall()
     
@@ -818,12 +1195,13 @@ def index():
             'id': row['id'], 'client_id': row['client_id'], 'client_name': row['client_name'],
             'country': row['client_country'] if row['client_country'] else '-',
             'planned_amount': p_amt, 'month_name': row['month_name'] if row['month_name'] else '-',
+            'plan_year': int(row['plan_year'] or 2026),
             'actual_amount': a_amt, 'payment_date': row['payment_date'] if row['payment_date'] else '-'
         })
     total_remaining = total_planned - total_actual
     
     dict_cursor.execute("""
-        SELECT ld.*, c.name as client_name 
+        SELECT ld.*, c.name as client_name, COALESCE(NULLIF(c.country, ''), 'Не вказано') as client_country
         FROM lost_demand ld 
         LEFT JOIN clients c ON ld.client_id = c.id 
         ORDER BY ld.id DESC
@@ -953,17 +1331,68 @@ def index():
     abc_map, _, _ = calculate_clients_abc(conn, metric='actual')
 
     dict_cursor.execute("""
-        SELECT sp.client_id, sp.month_name, sp.planned_amount, sp.actual_amount
+        SELECT sp.client_id, sp.month_name, COALESCE(sp.plan_year, 2026) as plan_year,
+               sp.planned_amount, sp.actual_amount
         FROM sales_plans sp
     """)
     abc_sales_data = [
         {
             'client_id': int(r['client_id']),
             'month_name': r['month_name'] or '',
+            'plan_year': int(r['plan_year'] or 2026),
             'planned_amount': float(r['planned_amount'] or 0),
             'actual_amount': float(r['actual_amount'] or 0)
         }
         for r in dict_cursor.fetchall()
+    ]
+
+    dict_cursor.execute("""
+        SELECT ci.id, ci.client_id, ci.invoice_number, ci.invoice_date,
+               ci.total_amount, ci.goods_amount, ci.shipping_amount, ci.file_name, ci.note,
+               c.name AS client_name, COALESCE(NULLIF(c.country, ''), 'Не вказано') AS client_country,
+               (SELECT COUNT(*) FROM client_invoice_items cii WHERE cii.invoice_id = ci.id AND cii.is_service IS NOT TRUE) AS items_count
+        FROM client_invoices ci
+        JOIN clients c ON ci.client_id = c.id
+        ORDER BY ci.invoice_date DESC, ci.id DESC
+    """)
+    invoices_report_data = [
+        {
+            'id': int(r['id']),
+            'client_id': int(r['client_id']),
+            'client_name': r['client_name'] or '',
+            'country': r['client_country'] or 'Не вказано',
+            'invoice_number': r['invoice_number'] or '',
+            'invoice_date': str(r['invoice_date'] or ''),
+            'total_amount': round(float(r['total_amount'] or 0), 2),
+            'goods_amount': round(float(r['goods_amount'] or 0), 2),
+            'shipping_amount': round(float(r['shipping_amount'] or 0), 2),
+            'items_count': int(r['items_count'] or 0),
+            'file_name': r['file_name'] or '',
+            'note': r['note'] or ''
+        }
+        for r in dict_cursor.fetchall()
+    ]
+
+    lost_demand_report_data = [
+        {
+            'id': int(item['id']),
+            'date': str(item.get('created_at') or '')[:10],
+            'article': item.get('article') or '',
+            'title': item.get('title') or '',
+            'quantity': int(item.get('quantity') or 0),
+            'in_mayer_catalog': item.get('in_mayer_catalog') or 'Ні',
+            'warehouse_ukraine': item.get('warehouse_ukraine') or 'Ні',
+            'price': float(item.get('price') or 0),
+            'price_source': item.get('price_source') or '',
+            'manufacturer_type': item.get('manufacturer_type') or '',
+            'part_group': item.get('part_group') or '',
+            'machine_model_part_type': item.get('machine_model_part_type') or '',
+            'lost_value': float(item.get('lost_value') or 0),
+            'client_id': int(item['client_id']) if item.get('client_id') else None,
+            'client_name': item.get('client_name') or 'Без клієнта',
+            'country': item.get('client_country') or 'Не вказано'
+        }
+        for item in lost_demand_list
     ]
 
     dict_cursor.execute("""
@@ -1040,6 +1469,7 @@ def index():
         interest_filter=interest_filter,
         country_filter=country_filter,
         finance_month_filter=finance_month_filter,
+        finance_year_filter=finance_year_filter,
         status_view=status_view,
         total_clients=total_clients,
         interest_stats=interest_stats,
@@ -1060,7 +1490,9 @@ def index():
         part_groups_presets=LOST_DEMAND_PART_GROUPS,
         notes_list=notes_list,
         json_abc_sales=json.dumps(abc_sales_data, ensure_ascii=False),
-        json_abc_clients=json.dumps(abc_clients_base, ensure_ascii=False)
+        json_abc_clients=json.dumps(abc_clients_base, ensure_ascii=False),
+        json_lost_demand_report=json.dumps(lost_demand_report_data, ensure_ascii=False),
+        json_invoices_report=json.dumps(invoices_report_data, ensure_ascii=False)
     )
 
 @app.route('/import_clients_excel', methods=['POST'])
@@ -1334,10 +1766,15 @@ def add_quick_sale(client_id):
     if not payment_date:
         payment_date = datetime.now().strftime("%Y-%m-%d")
         
-    ukr_months = ["Січень", "Лютий", "Березень", "Квітень", "Травень", "Червень", "Липень", "Серпень", "Вересень", "Жовтень", "Листопад", "Грудень"]
-    if not month_name:
-        month_idx = datetime.now().month - 1
-        month_name = ukr_months[month_idx]
+    try:
+        p_dt_parsed = datetime.strptime(payment_date, "%Y-%m-%d")
+        sale_year = p_dt_parsed.year
+        if not month_name:
+            month_name = UKR_MONTHS_LIST[p_dt_parsed.month - 1]
+    except Exception:
+        sale_year = datetime.now().year
+        if not month_name:
+            month_name = UKR_MONTHS_LIST[datetime.now().month - 1]
         
     try:
         amt_val = float(amount)
@@ -1349,8 +1786,8 @@ def add_quick_sale(client_id):
         cursor = conn.cursor()
         
         cursor.execute(
-            "SELECT id, actual_amount, planned_amount FROM sales_plans WHERE client_id = %s ORDER BY id DESC LIMIT 1",
-            (client_id,)
+            "SELECT id, actual_amount, planned_amount FROM sales_plans WHERE client_id = %s AND COALESCE(plan_year, 2026) = %s ORDER BY id DESC LIMIT 1",
+            (client_id, sale_year)
         )
         existing_plan = cursor.fetchone()
         
@@ -1364,8 +1801,8 @@ def add_quick_sale(client_id):
             )
         else:
             cursor.execute(
-                "INSERT INTO sales_plans (client_id, planned_amount, month_name, actual_amount, payment_date) VALUES (%s, %s, %s, %s, %s)",
-                (client_id, 0.0, month_name, amt_val, payment_date)
+                "INSERT INTO sales_plans (client_id, planned_amount, month_name, actual_amount, payment_date, plan_year) VALUES (%s, %s, %s, %s, %s, %s)",
+                (client_id, 0.0, month_name, amt_val, payment_date, sale_year)
             )
         
         try:
@@ -2602,6 +3039,11 @@ def add_finance_plan():
     month_name = request.form.get('month_name', '')
     actual_amount = request.form.get('actual_amount', 0)
     payment_date = request.form.get('payment_date', '')
+    raw_year = request.form.get('plan_year', str(datetime.now().year)).strip()
+    try:
+        plan_year = int(raw_year)
+    except Exception:
+        plan_year = datetime.now().year
     
     try:
         p_amt = float(planned_amount) if planned_amount else 0.0
@@ -2618,8 +3060,8 @@ def add_finance_plan():
         cursor = conn.cursor()
         
         cursor.execute(
-            "SELECT id, planned_amount, actual_amount FROM sales_plans WHERE client_id = %s ORDER BY id DESC LIMIT 1",
-            (client_id,)
+            "SELECT id, planned_amount, actual_amount FROM sales_plans WHERE client_id = %s AND COALESCE(plan_year, 2026) = %s AND month_name = %s ORDER BY id DESC LIMIT 1",
+            (client_id, plan_year, month_name)
         )
         existing = cursor.fetchone()
         
@@ -2628,19 +3070,19 @@ def add_finance_plan():
             cur_fact = float(existing[2] or 0)
             new_fact = cur_fact + a_amt if a_amt > 0 else cur_fact
             cursor.execute(
-                "UPDATE sales_plans SET planned_amount = %s, month_name = %s, actual_amount = %s, payment_date = COALESCE(NULLIF(%s, ''), payment_date) WHERE id = %s",
-                (p_amt, month_name, new_fact, payment_date, plan_id)
+                "UPDATE sales_plans SET planned_amount = %s, actual_amount = %s, payment_date = COALESCE(NULLIF(%s, ''), payment_date), plan_year = %s WHERE id = %s",
+                (p_amt, new_fact, payment_date, plan_year, plan_id)
             )
         else:
             cursor.execute(
-                "INSERT INTO sales_plans (client_id, planned_amount, month_name, actual_amount, payment_date) VALUES (%s, %s, %s, %s, %s)",
-                (client_id, p_amt, month_name, a_amt, payment_date if payment_date else None)
+                "INSERT INTO sales_plans (client_id, planned_amount, month_name, actual_amount, payment_date, plan_year) VALUES (%s, %s, %s, %s, %s, %s)",
+                (client_id, p_amt, month_name, a_amt, payment_date if payment_date else None, plan_year)
             )
             
         conn.commit()
         cursor.close()
         conn.close()
-    return redirect(url_for('index', tab='finance', finance_month=month_name))
+    return redirect(url_for('index', tab='finance', finance_year=plan_year, finance_month=month_name))
 
 @app.route('/edit_finance_plan/<int:plan_id>', methods=['POST'])
 @login_required
@@ -2649,24 +3091,557 @@ def edit_finance_plan(plan_id):
     month_name = request.form.get('month_name', '')
     actual_amount = request.form.get('actual_amount', 0)
     payment_date = request.form.get('payment_date', '')
+    raw_year = request.form.get('plan_year', '2026').strip()
+    try:
+        plan_year = int(raw_year)
+    except Exception:
+        plan_year = 2026
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("UPDATE sales_plans SET planned_amount=%s, month_name=%s, actual_amount=%s, payment_date=%s WHERE id=%s", (planned_amount if planned_amount else 0, month_name, actual_amount if actual_amount else 0, payment_date, plan_id))
+    cursor.execute(
+        "UPDATE sales_plans SET planned_amount=%s, month_name=%s, actual_amount=%s, payment_date=%s, plan_year=%s WHERE id=%s",
+        (planned_amount if planned_amount else 0, month_name, actual_amount if actual_amount else 0, payment_date, plan_year, plan_id)
+    )
     conn.commit()
     cursor.close()
     conn.close()
-    return redirect(url_for('index', tab='finance', finance_month=month_name))
+    return redirect(url_for('index', tab='finance', finance_year=plan_year, finance_month=month_name))
 
 @app.route('/delete_finance_plan/<int:plan_id>', methods=['POST'])
 @login_required
 def delete_finance_plan(plan_id):
+    return_year = request.form.get('finance_year', str(datetime.now().year)).strip()
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute("DELETE FROM sales_plans WHERE id=%s", (plan_id,))
     conn.commit()
     cursor.close()
     conn.close()
-    return redirect(url_for('index', tab='finance'))
+    return redirect(url_for('index', tab='finance', finance_year=return_year))
+
+@app.route('/copy_finance_plan_year', methods=['POST'])
+@login_required
+def copy_finance_plan_year():
+    try:
+        source_year = int(request.form.get('source_year', '2026'))
+        target_year = int(request.form.get('target_year', '2027'))
+        growth_pct = float(request.form.get('growth_pct', '0') or 0)
+    except Exception:
+        return redirect(url_for('index', tab='finance', finance_year='2027'))
+
+    base_field = request.form.get('base_field', 'planned').strip()
+    if source_year == target_year:
+        return redirect(url_for('index', tab='finance', finance_year=target_year))
+
+    coeff = 1.0 + (growth_pct / 100.0)
+    conn = get_db_connection()
+    cursor = conn.cursor(cursor_factory=DictCursor)
+    cursor.execute(
+        "SELECT client_id, month_name, planned_amount, actual_amount FROM sales_plans WHERE COALESCE(plan_year, 2026) = %s",
+        (source_year,)
+    )
+    src_rows = cursor.fetchall()
+
+    cursor.execute(
+        "SELECT client_id, COALESCE(month_name, '') FROM sales_plans WHERE COALESCE(plan_year, 2026) = %s",
+        (target_year,)
+    )
+    existing_target = {(int(r[0]), r[1]) for r in cursor.fetchall()}
+
+    copied = 0
+    for r in src_rows:
+        cid = int(r['client_id'])
+        m_name = r['month_name'] or ''
+        if (cid, m_name) in existing_target:
+            continue
+        base_val = float(r['actual_amount'] or 0) if base_field == 'actual' else float(r['planned_amount'] or 0)
+        if base_val <= 0 and base_field == 'actual':
+            base_val = float(r['planned_amount'] or 0)
+        new_planned = round(max(0.0, base_val * coeff), 2)
+        cursor.execute(
+            "INSERT INTO sales_plans (client_id, planned_amount, month_name, actual_amount, payment_date, plan_year) VALUES (%s, %s, %s, 0, NULL, %s)",
+            (cid, new_planned, m_name, target_year)
+        )
+        existing_target.add((cid, m_name))
+        copied += 1
+
+    conn.commit()
+    cursor.close()
+    conn.close()
+    return redirect(url_for('index', tab='finance', finance_year=target_year, plan_copied=copied))
+
+
+@app.route('/upload_client_invoice/<int:client_id>', methods=['POST'])
+@login_required
+def upload_client_invoice(client_id):
+    files = [f for f in request.files.getlist('invoice_files') if f and f.filename]
+    add_to_finance = request.form.get('add_to_finance') == 'on'
+    overwrite_existing = request.form.get('overwrite_existing') == 'on'
+    note = request.form.get('note', '').strip()
+
+    if not files:
+        return redirect(url_for('client_detail', client_id=client_id))
+
+    conn = get_db_connection()
+    cursor = conn.cursor(cursor_factory=DictCursor)
+
+    cursor.execute("SELECT article, part_group FROM lost_demand WHERE part_group IS NOT NULL AND part_group != ''")
+    oem_group_map = {}
+    for r in cursor.fetchall():
+        oem_k = normalize_oem_article(r['article'])
+        if oem_k and oem_k not in oem_group_map:
+            oem_group_map[oem_k] = r['part_group']
+
+    uploaded_cnt = 0
+    for f in files:
+        try:
+            pdf_bytes = f.read()
+            if not pdf_bytes:
+                continue
+            fname = os.path.basename(f.filename)
+            parsed = parse_mayer_invoice_pdf_bytes(pdf_bytes, filename=fname)
+
+            inv_no = parsed.get('invoice_number') or os.path.splitext(fname)[0]
+            inv_date = parsed.get('invoice_date') or datetime.now().strftime("%Y-%m-%d")
+            buyer_name = parsed.get('buyer_name') or ''
+            total_amt = float(parsed.get('total_amount') or 0)
+            goods_amt = float(parsed.get('goods_amount') or 0)
+            ship_amt = float(parsed.get('shipping_amount') or 0)
+            vat_pct = float(parsed.get('vat_pct') or 0)
+            now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+            cursor.execute(
+                "SELECT id FROM client_invoices WHERE client_id = %s AND LOWER(invoice_number) = LOWER(%s)",
+                (client_id, inv_no)
+            )
+            ex = cursor.fetchone()
+            if ex:
+                if overwrite_existing:
+                    inv_id = int(ex['id'])
+                    cursor.execute("DELETE FROM client_invoice_items WHERE invoice_id = %s", (inv_id,))
+                    cursor.execute("""
+                        UPDATE client_invoices
+                        SET invoice_date=%s, buyer_name=%s, total_amount=%s, goods_amount=%s,
+                            shipping_amount=%s, vat_pct=%s, file_name=%s, note=%s
+                        WHERE id=%s
+                    """, (inv_date, buyer_name, total_amt, goods_amt, ship_amt, vat_pct, fname, note, inv_id))
+                else:
+                    continue
+            else:
+                cursor.execute("""
+                    INSERT INTO client_invoices (
+                        client_id, invoice_number, invoice_date, buyer_name,
+                        total_amount, goods_amount, shipping_amount, vat_pct,
+                        currency, file_name, note, created_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'EUR', %s, %s, %s)
+                    RETURNING id
+                """, (client_id, inv_no, inv_date, buyer_name, total_amt, goods_amt, ship_amt, vat_pct, fname, note, now_str))
+                inv_id = int(cursor.fetchone()[0])
+
+            for item in parsed.get('items') or []:
+                oem_code = item.get('oem_article') or normalize_oem_article(item.get('article'))
+                p_grp = oem_group_map.get(oem_code, '') if not item.get('is_service') else ''
+                cursor.execute("""
+                    INSERT INTO client_invoice_items (
+                        invoice_id, client_id, item_no, article, oem_article, hs_code,
+                        description, quantity, unit_price, amount, is_service, part_group
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """, (
+                    inv_id, client_id, int(item.get('item_no') or 1),
+                    item.get('article') or '', oem_code, item.get('hs_code') or '',
+                    item.get('description') or '', float(item.get('quantity') or 1),
+                    float(item.get('unit_price') or 0), float(item.get('amount') or 0),
+                    bool(item.get('is_service')), p_grp
+                ))
+
+            if add_to_finance and total_amt > 0:
+                try:
+                    dt_obj = datetime.strptime(inv_date, "%Y-%m-%d")
+                    inv_year = dt_obj.year
+                    inv_month = UKR_MONTHS_LIST[dt_obj.month - 1]
+                except Exception:
+                    inv_year = datetime.now().year
+                    inv_month = UKR_MONTHS_LIST[datetime.now().month - 1]
+                cursor.execute(
+                    "SELECT id, actual_amount FROM sales_plans WHERE client_id = %s AND COALESCE(plan_year, 2026) = %s AND month_name = %s ORDER BY id DESC LIMIT 1",
+                    (client_id, inv_year, inv_month)
+                )
+                sp_row = cursor.fetchone()
+                if sp_row:
+                    cursor.execute(
+                        "UPDATE sales_plans SET actual_amount = %s, payment_date = %s WHERE id = %s",
+                        (round(float(sp_row['actual_amount'] or 0) + total_amt, 2), inv_date, int(sp_row['id']))
+                    )
+                else:
+                    cursor.execute(
+                        "INSERT INTO sales_plans (client_id, planned_amount, month_name, actual_amount, payment_date, plan_year) VALUES (%s, 0, %s, %s, %s, %s)",
+                        (client_id, inv_month, total_amt, inv_date, inv_year)
+                    )
+
+            uploaded_cnt += 1
+        except Exception as e:
+            print(f"❌ Помилка завантаження інвойсу {getattr(f, 'filename', '')}: {e}")
+
+    conn.commit()
+    cursor.close()
+    conn.close()
+    return redirect(url_for('client_detail', client_id=client_id, inv_uploaded=uploaded_cnt))
+
+
+@app.route('/add_client_invoice_manual/<int:client_id>', methods=['POST'])
+@login_required
+def add_client_invoice_manual(client_id):
+    inv_no = request.form.get('invoice_number', '').strip()
+    inv_date = request.form.get('invoice_date', '').strip() or datetime.now().strftime("%Y-%m-%d")
+    article = request.form.get('article', '').strip()
+    description = request.form.get('description', '').strip()
+    qty = parse_float_eu(request.form.get('quantity', 1), 1.0)
+    unit_price = parse_float_eu(request.form.get('unit_price', 0), 0.0)
+    amount = round(qty * unit_price, 2)
+    is_service = request.form.get('is_service') == 'on'
+    part_group = resolve_part_group(request.form.get('part_group', ''))
+    note = request.form.get('note', '').strip()
+
+    if inv_no:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        g_amt = 0.0 if is_service else amount
+        s_amt = amount if is_service else 0.0
+        cursor.execute("""
+            INSERT INTO client_invoices (
+                client_id, invoice_number, invoice_date, total_amount,
+                goods_amount, shipping_amount, vat_pct, currency, note, created_at
+            ) VALUES (%s, %s, %s, %s, %s, %s, 0, 'EUR', %s, %s)
+            RETURNING id
+        """, (client_id, inv_no, inv_date, amount, g_amt, s_amt, note, now_str))
+        inv_id = int(cursor.fetchone()[0])
+        if article or description or amount > 0:
+            cursor.execute("""
+                INSERT INTO client_invoice_items (
+                    invoice_id, client_id, item_no, article, oem_article,
+                    description, quantity, unit_price, amount, is_service, part_group
+                ) VALUES (%s, %s, 1, %s, %s, %s, %s, %s, %s, %s, %s)
+            """, (inv_id, client_id, article, normalize_oem_article(article), description, qty, unit_price, amount, is_service, part_group))
+        conn.commit()
+        cursor.close()
+        conn.close()
+    return redirect(url_for('client_detail', client_id=client_id))
+
+
+@app.route('/add_invoice_item/<int:invoice_id>', methods=['POST'])
+@login_required
+def add_invoice_item(invoice_id):
+    client_id = request.form.get('client_id')
+    article = request.form.get('article', '').strip()
+    description = request.form.get('description', '').strip()
+    qty = parse_float_eu(request.form.get('quantity', 1), 1.0)
+    unit_price = parse_float_eu(request.form.get('unit_price', 0), 0.0)
+    amount = round(qty * unit_price, 2)
+    is_service = request.form.get('is_service') == 'on'
+    part_group = resolve_part_group(request.form.get('part_group', ''))
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT COALESCE(MAX(item_no), 0) + 1, client_id FROM client_invoice_items WHERE invoice_id = %s GROUP BY client_id", (invoice_id,))
+    row = cursor.fetchone()
+    next_no = int(row[0]) if row else 1
+    cid = int(client_id) if (client_id and str(client_id).isdigit()) else (int(row[1]) if row else None)
+    if cid is None:
+        cursor.execute("SELECT client_id FROM client_invoices WHERE id = %s", (invoice_id,))
+        r2 = cursor.fetchone()
+        cid = int(r2[0]) if r2 else 0
+
+    cursor.execute("""
+        INSERT INTO client_invoice_items (
+            invoice_id, client_id, item_no, article, oem_article,
+            description, quantity, unit_price, amount, is_service, part_group
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+    """, (invoice_id, cid, next_no, article, normalize_oem_article(article), description, qty, unit_price, amount, is_service, part_group))
+    recalculate_invoice_totals(cursor, invoice_id)
+    conn.commit()
+    cursor.close()
+    conn.close()
+    return redirect(url_for('client_detail', client_id=cid))
+
+
+@app.route('/delete_invoice_item/<int:item_id>', methods=['POST'])
+@login_required
+def delete_invoice_item(item_id):
+    client_id = request.form.get('client_id')
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT invoice_id, client_id FROM client_invoice_items WHERE id = %s", (item_id,))
+    row = cursor.fetchone()
+    if row:
+        inv_id, cid = int(row[0]), int(row[1])
+        cursor.execute("DELETE FROM client_invoice_items WHERE id = %s", (item_id,))
+        recalculate_invoice_totals(cursor, inv_id)
+        conn.commit()
+        client_id = cid
+    cursor.close()
+    conn.close()
+    return redirect(url_for('client_detail', client_id=client_id))
+
+
+@app.route('/delete_client_invoice/<int:invoice_id>', methods=['POST'])
+@login_required
+def delete_client_invoice(invoice_id):
+    client_id = request.form.get('client_id')
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM client_invoices WHERE id = %s", (invoice_id,))
+    conn.commit()
+    cursor.close()
+    conn.close()
+    if client_id:
+        return redirect(url_for('client_detail', client_id=client_id))
+    return redirect(url_for('index', tab='demand'))
+
+
+@app.route('/export_lost_demand_report_excel')
+@login_required
+def export_lost_demand_report_excel():
+    date_from = request.args.get('date_from', '').strip()
+    date_to = request.args.get('date_to', '').strip()
+    in_catalog = request.args.get('in_catalog', '').strip()
+    warehouse_ua = request.args.get('warehouse_ukraine', '').strip()
+    manufacturer = request.args.get('manufacturer_type', '').strip()
+    brand_f = request.args.get('brand', '').strip().lower()
+    part_group_f = request.args.get('part_group', '').strip()
+    country_f = request.args.get('country', '').strip().lower()
+    client_id_f = request.args.get('client_id', '').strip()
+
+    conn = get_db_connection()
+    cur = conn.cursor(cursor_factory=DictCursor)
+    cur.execute("""
+        SELECT ld.*, c.name AS client_name, COALESCE(NULLIF(c.country, ''), 'Не вказано') AS client_country
+        FROM lost_demand ld
+        LEFT JOIN clients c ON ld.client_id = c.id
+        ORDER BY ld.created_at DESC, ld.id DESC
+    """)
+    raw_ld = cur.fetchall()
+
+    cur.execute("""
+        SELECT ci.*, c.name AS client_name, COALESCE(NULLIF(c.country, ''), 'Не вказано') AS client_country
+        FROM client_invoices ci
+        JOIN clients c ON ci.client_id = c.id
+        ORDER BY ci.invoice_date DESC, ci.id DESC
+    """)
+    raw_inv = cur.fetchall()
+    cur.close()
+    conn.close()
+
+    def norm_brand_name(t):
+        s = (t or '').strip()
+        low = s.lower()
+        for b in ['Vaderstad', 'Horsch', 'Pottinger', 'Gaspardo', 'Kverneland', 'Bednar']:
+            if b.lower() in low or (b == 'Vaderstad' and 'väderstad' in low) or (b == 'Pottinger' and 'pöttinger' in low):
+                return b
+        return s if s else 'Не вказано'
+
+    ld_items = []
+    for r in raw_ld:
+        dt = str(r.get('created_at') or '')[:10]
+        in_cat = normalize_yes_no(r.get('in_mayer_catalog'))
+        wh = normalize_yes_no(r.get('warehouse_ukraine')) if in_cat == 'Так' else 'Ні'
+        mfr = normalize_manufacturer_type(r.get('manufacturer_type'))
+        pg = str(r.get('part_group') or '').strip()
+        br = norm_brand_name(r.get('title'))
+        cntry = str(r.get('client_country') or 'Не вказано')
+        cid = int(r['client_id']) if r.get('client_id') else None
+
+        if date_from and dt < date_from:
+            continue
+        if date_to and dt > date_to:
+            continue
+        if in_catalog and in_cat != in_catalog:
+            continue
+        if warehouse_ua and (in_cat != 'Так' or wh != warehouse_ua):
+            continue
+        if manufacturer:
+            if manufacturer == '__none__' and mfr != '':
+                continue
+            elif manufacturer != '__none__' and mfr != manufacturer:
+                continue
+        if brand_f and br.lower() != brand_f:
+            continue
+        if part_group_f:
+            if part_group_f == '__none__' and pg != '':
+                continue
+            elif part_group_f != '__none__' and pg != part_group_f:
+                continue
+        if country_f and cntry.lower() != country_f:
+            continue
+        if client_id_f and str(cid or '') != client_id_f:
+            continue
+
+        qty = int(r.get('quantity') or 0)
+        price = round(float(r.get('price') or 0), 2)
+        ld_items.append({
+            'date': dt, 'month': dt[:7] if len(dt) >= 7 else 'Невідомо',
+            'article': r.get('article') or '', 'brand': br, 'title': r.get('title') or '',
+            'quantity': qty, 'in_mayer_catalog': in_cat, 'warehouse_ukraine': wh,
+            'price': price, 'lost_value': round(qty * price, 2),
+            'price_source': str(r.get('price_source') or '').strip(),
+            'manufacturer_type': mfr, 'part_group': pg or 'Не вказано',
+            'machine_model_part_type': str(r.get('machine_model_part_type') or '').strip(),
+            'client_id': cid, 'client_name': r.get('client_name') or 'Без клієнта', 'country': cntry
+        })
+
+    inv_items = []
+    for r in raw_inv:
+        dt = str(r.get('invoice_date') or '')[:10]
+        cntry = str(r.get('client_country') or 'Не вказано')
+        cid = int(r['client_id'])
+        if date_from and dt < date_from:
+            continue
+        if date_to and dt > date_to:
+            continue
+        if country_f and cntry.lower() != country_f:
+            continue
+        if client_id_f and str(cid) != client_id_f:
+            continue
+        inv_items.append({
+            'date': dt, 'month': dt[:7] if len(dt) >= 7 else 'Невідомо',
+            'invoice_number': r.get('invoice_number') or '',
+            'client_id': cid, 'client_name': r.get('client_name') or '',
+            'country': cntry,
+            'goods_amount': round(float(r.get('goods_amount') or 0), 2),
+            'shipping_amount': round(float(r.get('shipping_amount') or 0), 2),
+            'total_amount': round(float(r.get('total_amount') or 0), 2),
+            'note': r.get('note') or ''
+        })
+
+    total_lost = round(sum(x['lost_value'] for x in ld_items), 2)
+    total_sales = round(sum(x['total_amount'] for x in inv_items), 2)
+    total_demand = round(total_lost + total_sales, 2)
+    lost_share = round(total_lost / total_demand * 100.0, 1) if total_demand > 0 else 0.0
+
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine='openpyxl') as writer:
+        wb = writer.book
+        if 'Sheet' in wb.sheetnames:
+            del wb['Sheet']
+
+        ws0 = wb.create_sheet(title='Зведений звіт')
+        ws0.append(['Показник', 'Значення', 'Примітка'])
+        period_lbl = f"{date_from or 'початок'} — {date_to or 'сьогодні'}"
+        ws0.append(['Період звіту', period_lbl, f"Країна: {country_f or 'усі'} | Група: {part_group_f or 'усі'}"])
+        ws0.append(['Упущена вигода, EUR', total_lost, f"Записів: {len(ld_items)} · {sum(x['quantity'] for x in ld_items)} шт."])
+        ws0.append(['Продажі за інвойсами, EUR', total_sales, f"Інвойсів: {len(inv_items)}"])
+        ws0.append(['Загальний потенційний попит, EUR', total_demand, 'Продажі + Упущена вигода'])
+        ws0.append(['Частка упущеної вигоди, %', lost_share, 'Від загального потенційного попиту'])
+        in_cat_val = round(sum(x['lost_value'] for x in ld_items if x['in_mayer_catalog'] == 'Так'), 2)
+        not_cat_val = round(sum(x['lost_value'] for x in ld_items if x['in_mayer_catalog'] != 'Так'), 2)
+        ws0.append(['Є в каталозі MAYER (Так), EUR', in_cat_val, f"{round(in_cat_val / total_lost * 100, 1) if total_lost else 0}% упущеної вигоди"])
+        ws0.append(['Немає в каталозі MAYER (Ні), EUR', not_cat_val, f"{round(not_cat_val / total_lost * 100, 1) if total_lost else 0}% упущеної вигоди"])
+        style_excel_worksheet(ws0, header_fill_hex="0F172A")
+
+        ws1 = wb.create_sheet(title='За групами запчастин')
+        ws1.append(['Група запчастин', 'Запитів', 'К-сть шт.', 'Упущена вигода, EUR', 'Частка, %', 'Є в MAYER, EUR', 'Немає в MAYER, EUR'])
+        grp_map = {}
+        for x in ld_items:
+            grp_map.setdefault(x['part_group'], []).append(x)
+        for g_name, g_list in sorted(grp_map.items(), key=lambda kv: (-sum(i['lost_value'] for i in kv[1]), kv[0])):
+            gv = round(sum(i['lost_value'] for i in g_list), 2)
+            ws1.append([
+                g_name, len(g_list), sum(i['quantity'] for i in g_list), gv,
+                round(gv / total_lost * 100, 1) if total_lost else 0.0,
+                round(sum(i['lost_value'] for i in g_list if i['in_mayer_catalog'] == 'Так'), 2),
+                round(sum(i['lost_value'] for i in g_list if i['in_mayer_catalog'] != 'Так'), 2)
+            ])
+        ws1.append(['РАЗОМ', len(ld_items), sum(x['quantity'] for x in ld_items), total_lost, 100.0 if total_lost else 0.0, in_cat_val, not_cat_val])
+        style_excel_worksheet(ws1, header_fill_hex="991B1B", currency_cols={4, 6, 7}, pct_cols={5}, int_cols={2, 3}, total_row_idx=len(grp_map) + 2)
+
+        ws2 = wb.create_sheet(title='По клієнтах')
+        ws2.append(['Клієнт', 'Країна', 'Інвойсів', 'Продажі (Інвойси), EUR', 'Запитів дефіциту', 'Упущена вигода, EUR', 'Частка втрат, %'])
+        cli_map = {}
+        for x in ld_items:
+            k = x['client_name']
+            cli_map.setdefault(k, {'country': x['country'], 'inv_cnt': 0, 'sales': 0.0, 'ld_cnt': 0, 'lost': 0.0})
+            cli_map[k]['ld_cnt'] += 1
+            cli_map[k]['lost'] = round(cli_map[k]['lost'] + x['lost_value'], 2)
+        for inv in inv_items:
+            k = inv['client_name']
+            cli_map.setdefault(k, {'country': inv['country'], 'inv_cnt': 0, 'sales': 0.0, 'ld_cnt': 0, 'lost': 0.0})
+            cli_map[k]['inv_cnt'] += 1
+            cli_map[k]['sales'] = round(cli_map[k]['sales'] + inv['total_amount'], 2)
+        for cname, st in sorted(cli_map.items(), key=lambda kv: (-(kv[1]['lost'] + kv[1]['sales']), kv[0])):
+            tot_c = st['sales'] + st['lost']
+            ws2.append([cname, st['country'], st['inv_cnt'], st['sales'], st['ld_cnt'], st['lost'], round(st['lost'] / tot_c * 100, 1) if tot_c > 0 else 0.0])
+        ws2.append(['РАЗОМ', '', len(inv_items), total_sales, len(ld_items), total_lost, lost_share])
+        style_excel_worksheet(ws2, header_fill_hex="1E3A5F", currency_cols={4, 6}, pct_cols={7}, int_cols={3, 5}, total_row_idx=len(cli_map) + 2)
+
+        ws3 = wb.create_sheet(title='По країнах')
+        ws3.append(['Країна', 'Інвойсів', 'Продажі (Інвойси), EUR', 'Запитів дефіциту', 'К-сть шт.', 'Упущена вигода, EUR', 'Частка втрат, %'])
+        ctry_map = {}
+        for x in ld_items:
+            k = x['country']
+            ctry_map.setdefault(k, {'inv_cnt': 0, 'sales': 0.0, 'ld_cnt': 0, 'qty': 0, 'lost': 0.0})
+            ctry_map[k]['ld_cnt'] += 1
+            ctry_map[k]['qty'] += x['quantity']
+            ctry_map[k]['lost'] = round(ctry_map[k]['lost'] + x['lost_value'], 2)
+        for inv in inv_items:
+            k = inv['country']
+            ctry_map.setdefault(k, {'inv_cnt': 0, 'sales': 0.0, 'ld_cnt': 0, 'qty': 0, 'lost': 0.0})
+            ctry_map[k]['inv_cnt'] += 1
+            ctry_map[k]['sales'] = round(ctry_map[k]['sales'] + inv['total_amount'], 2)
+        for cntry, st in sorted(ctry_map.items(), key=lambda kv: (-kv[1]['lost'], -kv[1]['sales'])):
+            ws3.append([cntry, st['inv_cnt'], st['sales'], st['ld_cnt'], st['qty'], st['lost'], round(st['lost'] / total_lost * 100, 1) if total_lost else 0.0])
+        ws3.append(['РАЗОМ', len(inv_items), total_sales, len(ld_items), sum(x['quantity'] for x in ld_items), total_lost, 100.0 if total_lost else 0.0])
+        style_excel_worksheet(ws3, header_fill_hex="1E293B", currency_cols={3, 6}, pct_cols={7}, int_cols={2, 4, 5}, total_row_idx=len(ctry_map) + 2)
+
+        ws4 = wb.create_sheet(title='По брендах')
+        ws4.append(['Бренд', 'Запитів', 'К-сть шт.', 'Упущена вигода, EUR', 'Частка, %', 'Є в MAYER, EUR', 'Немає в MAYER, EUR'])
+        br_map = {}
+        for x in ld_items:
+            br_map.setdefault(x['brand'], []).append(x)
+        for bname, blist in sorted(br_map.items(), key=lambda kv: (-sum(i['lost_value'] for i in kv[1]), kv[0])):
+            bv = round(sum(i['lost_value'] for i in blist), 2)
+            ws4.append([
+                bname, len(blist), sum(i['quantity'] for i in blist), bv,
+                round(bv / total_lost * 100, 1) if total_lost else 0.0,
+                round(sum(i['lost_value'] for i in blist if i['in_mayer_catalog'] == 'Так'), 2),
+                round(sum(i['lost_value'] for i in blist if i['in_mayer_catalog'] != 'Так'), 2)
+            ])
+        ws4.append(['РАЗОМ', len(ld_items), sum(x['quantity'] for x in ld_items), total_lost, 100.0 if total_lost else 0.0, in_cat_val, not_cat_val])
+        style_excel_worksheet(ws4, header_fill_hex="7C2D12", currency_cols={4, 6, 7}, pct_cols={5}, int_cols={2, 3}, total_row_idx=len(br_map) + 2)
+
+        ws5 = wb.create_sheet(title='По місяцях')
+        ws5.append(['Місяць', 'Інвойсів', 'Продажі (Інвойси), EUR', 'Запитів дефіциту', 'К-сть шт.', 'Упущена вигода, EUR'])
+        m_map = {}
+        for x in ld_items:
+            k = x['month']
+            m_map.setdefault(k, {'inv_cnt': 0, 'sales': 0.0, 'ld_cnt': 0, 'qty': 0, 'lost': 0.0})
+            m_map[k]['ld_cnt'] += 1
+            m_map[k]['qty'] += x['quantity']
+            m_map[k]['lost'] = round(m_map[k]['lost'] + x['lost_value'], 2)
+        for inv in inv_items:
+            k = inv['month']
+            m_map.setdefault(k, {'inv_cnt': 0, 'sales': 0.0, 'ld_cnt': 0, 'qty': 0, 'lost': 0.0})
+            m_map[k]['inv_cnt'] += 1
+            m_map[k]['sales'] = round(m_map[k]['sales'] + inv['total_amount'], 2)
+        for m_k, st in sorted(m_map.items()):
+            ws5.append([m_k, st['inv_cnt'], st['sales'], st['ld_cnt'], st['qty'], st['lost']])
+        ws5.append(['РАЗОМ', len(inv_items), total_sales, len(ld_items), sum(x['quantity'] for x in ld_items), total_lost])
+        style_excel_worksheet(ws5, header_fill_hex="0F766E", currency_cols={3, 6}, int_cols={2, 4, 5}, total_row_idx=len(m_map) + 2)
+
+        ws6 = wb.create_sheet(title='Інвойси')
+        ws6.append(['Дата', '№ Інвойсу', 'Клієнт', 'Країна', 'Товари, EUR', 'Доставка, EUR', 'Разом, EUR', 'Примітка'])
+        for inv in inv_items:
+            ws6.append([inv['date'], inv['invoice_number'], inv['client_name'], inv['country'], inv['goods_amount'], inv['shipping_amount'], inv['total_amount'], inv['note']])
+        if inv_items:
+            ws6.append(['РАЗОМ', f"Інвойсів: {len(inv_items)}", '', '', round(sum(i['goods_amount'] for i in inv_items), 2), round(sum(i['shipping_amount'] for i in inv_items), 2), total_sales, ''])
+        style_excel_worksheet(ws6, header_fill_hex="166534", currency_cols={5, 6, 7}, total_row_idx=(len(inv_items) + 2 if inv_items else None))
+
+    output.seek(0)
+    return send_file(
+        output,
+        mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        as_attachment=True,
+        download_name=f'Mayer_CRM_Analytics_Report_{datetime.now().strftime("%Y-%m-%d_%H%M")}.xlsx'
+    )
 
 @app.route('/client/<int:client_id>', methods=['GET', 'POST'])
 @login_required
@@ -2781,6 +3756,39 @@ def client_detail(client_id):
     ]
     json_email_templates = json.dumps(email_templates, ensure_ascii=False)
 
+    cursor.execute("SELECT * FROM client_invoices WHERE client_id = %s ORDER BY invoice_date DESC, id DESC", (client_id,))
+    raw_invoices = cursor.fetchall()
+    cursor.execute("SELECT * FROM client_invoice_items WHERE client_id = %s ORDER BY invoice_id DESC, item_no ASC, id ASC", (client_id,))
+    raw_inv_items = cursor.fetchall()
+
+    ld_oem_set = {normalize_oem_article(x.get('article')) for x in client_lost_demand if x.get('article')}
+    items_by_inv = {}
+    for it in raw_inv_items:
+        it_d = dict(it)
+        it_d['quantity'] = float(it_d.get('quantity') or 0)
+        it_d['unit_price'] = round(float(it_d.get('unit_price') or 0), 2)
+        it_d['amount'] = round(float(it_d.get('amount') or 0), 2)
+        it_d['in_lost_demand'] = bool(it_d.get('oem_article') and it_d['oem_article'] in ld_oem_set)
+        items_by_inv.setdefault(int(it_d['invoice_id']), []).append(it_d)
+
+    client_invoices = []
+    invoices_total_sum = 0.0
+    invoices_goods_sum = 0.0
+    for inv in raw_invoices:
+        inv_d = dict(inv)
+        t_a = round(float(inv_d.get('total_amount') or 0), 2)
+        g_a = round(float(inv_d.get('goods_amount') or 0), 2)
+        s_a = round(float(inv_d.get('shipping_amount') or 0), 2)
+        inv_d['total_amount'] = t_a
+        inv_d['goods_amount'] = g_a
+        inv_d['shipping_amount'] = s_a
+        inv_d['items'] = items_by_inv.get(int(inv_d['id']), [])
+        invoices_total_sum = round(invoices_total_sum + t_a, 2)
+        invoices_goods_sum = round(invoices_goods_sum + g_a, 2)
+        client_invoices.append(inv_d)
+
+    client_lost_total = round(sum(float(x.get('lost_value') or 0) for x in client_lost_demand), 2)
+
     abc_map, _, _ = calculate_clients_abc(conn, metric='actual')
     client_abc = abc_map.get(client_id, {'category': 'none', 'share_pct': 0.0, 'rank': None, 'amount': 0.0})
 
@@ -2790,7 +3798,11 @@ def client_detail(client_id):
         'client.html', 
         client=client, 
         history=history, 
-        client_lost_demand=client_lost_demand, 
+        client_lost_demand=client_lost_demand,
+        client_invoices=client_invoices,
+        invoices_total_sum=invoices_total_sum,
+        invoices_goods_sum=invoices_goods_sum,
+        client_lost_total=client_lost_total,
         part_groups_presets=LOST_DEMAND_PART_GROUPS,
         json_events_by_date=json_events_by_date,
         deal_count=deal_count,
@@ -2801,7 +3813,8 @@ def client_detail(client_id):
         prices=get_available_prices(),
         email_templates=email_templates,
         json_email_templates=json_email_templates,
-        client_abc=client_abc
+        client_abc=client_abc,
+        today_date=datetime.now().strftime("%Y-%m-%d")
     )
 
 @app.route('/edit_negotiation/<int:neg_id>', methods=['POST'])
@@ -3066,6 +4079,7 @@ def export_abc_excel():
     mode = request.args.get('mode', 'auto').strip().lower()
     metric = request.args.get('metric', 'actual').strip().lower()
     month_filter = request.args.get('month', '').strip()
+    year_filter = request.args.get('year', '').strip()
     country_filter = request.args.get('country', '').strip()
     countries_filter = request.args.get('countries', '').strip()
     buyer_type_filter = request.args.get('buyer_type', '').strip()
@@ -3090,6 +4104,7 @@ def export_abc_excel():
         conn,
         metric=metric,
         month_filter=month_filter,
+        year_filter=year_filter,
         country_filter=country_filter,
         countries_filter=countries_filter,
         buyer_type_filter=buyer_type_filter,
