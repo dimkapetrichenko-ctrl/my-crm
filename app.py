@@ -342,6 +342,80 @@ def parse_invoice_date_str(raw_dt):
     return ''
 
 
+INVOICE_SERVICE_KEYWORDS = (
+    'transportation and freight forwarding', 'freight forwarding', 'transportation',
+    'transport', 'freight', 'forwarding', 'delivery', 'shipping', 'courier',
+    'logistics', 'доставк', 'перевезен', 'транспорт'
+)
+_HS_CODE_RE = re.compile(r'^\d{6,10}$|^\d{4,6}\s+\d{2}(?:\s+\d{2})?$')
+_PART_CODE_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9\-_/.]*(?:\s*\([A-Za-z0-9\-_/.]+\))?$')
+_CODE_PLUS_HS_RE = re.compile(r'^([A-Za-z0-9][A-Za-z0-9\-_/.]*(?:\s*\([A-Za-z0-9\-_/.]+\))?)\s+(\d{6,10}|\d{4,6}\s+\d{2}(?:\s+\d{2})?)$')
+_CODE_PLUS_DESC_RE = re.compile(r'^([A-Za-z0-9][A-Za-z0-9\-_/.]*(?:-[A-Za-z0-9]+|_[A-Za-z0-9]+))\s+(.+)$')
+_ALT_CODE_PAREN_RE = re.compile(r'^\([A-Za-z0-9][A-Za-z0-9\-_/.]*\)$')
+_STANDALONE_CODE_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9\-_/.]*(?:-[A-Za-z0-9]+|_[A-Za-z0-9]+)$')
+
+
+def is_invoice_shipping_service(description, code=''):
+    """Визначає доставку виключно за ключовими словами (порожній артикул більше НЕ вважається доставкою)."""
+    d_low = (description or '').lower()
+    c_low = (code or '').strip().lower()
+    return any(kw in d_low for kw in INVOICE_SERVICE_KEYWORDS) or any(kw in c_low for kw in INVOICE_SERVICE_KEYWORDS)
+
+
+def extract_invoice_code_hs_desc(pre_qty):
+    """Надійно розділяє CODE, HScode і DESCRIPTION навіть при склеюванні колонок одним пробілом."""
+    code = ''
+    hs_code = ''
+    description = ''
+    if not pre_qty:
+        return code, hs_code, description
+
+    if len(pre_qty) >= 3:
+        code = pre_qty[0]
+        if _HS_CODE_RE.match(pre_qty[1]):
+            hs_code = pre_qty[1]
+            description = ' '.join(pre_qty[2:])
+        else:
+            description = ' '.join(pre_qty[1:])
+    elif len(pre_qty) == 2:
+        p0, p1 = pre_qty[0], pre_qty[1]
+        m_ch = _CODE_PLUS_HS_RE.match(p0)
+        if m_ch:
+            code = m_ch.group(1).strip()
+            hs_code = m_ch.group(2).strip()
+            description = p1
+        elif _HS_CODE_RE.match(p0):
+            hs_code = p0
+            description = p1
+            m_lead = _CODE_PLUS_DESC_RE.match(p1)
+            if m_lead:
+                code = m_lead.group(1).strip()
+        elif _PART_CODE_RE.match(p0) and len(p0) <= 32 and not is_invoice_shipping_service(p0):
+            code = p0
+            description = p1
+        else:
+            description = ' '.join(pre_qty)
+    elif len(pre_qty) == 1:
+        p0 = pre_qty[0]
+        if is_invoice_shipping_service(p0):
+            description = p0
+        else:
+            m_lead = _CODE_PLUS_DESC_RE.match(p0)
+            if m_lead:
+                code = m_lead.group(1).strip()
+                rest = m_lead.group(2).strip()
+                m_hs = re.match(r'^(\d{6,10}|\d{4,6}\s+\d{2}\s+\d{2})\s+(.+)$', rest)
+                if m_hs:
+                    hs_code = m_hs.group(1).strip()
+                    description = m_hs.group(2).strip()
+                else:
+                    description = p0
+            else:
+                description = p0
+
+    return code.strip(), hs_code.strip(), description.strip()
+
+
 def parse_mayer_invoice_pdf_text(layout_text):
     result = {
         'invoice_number': '',
@@ -389,6 +463,7 @@ def parse_mayer_invoice_pdf_text(layout_text):
     num_re = re.compile(r'^\d{1,3}(?:[ \xa0]\d{3})*(?:[.,]\d+)?$|^\d+(?:[.,]\d+)?$')
     lines = layout_text.splitlines()
     in_table = False
+    pending_code = ''
     for line in lines:
         if re.search(r'ITEM\s+NO\.?', line, re.IGNORECASE) and re.search(r'DESCRIPTION', line, re.IGNORECASE):
             in_table = True
@@ -402,8 +477,19 @@ def parse_mayer_invoice_pdf_text(layout_text):
             continue
 
         m_row = re.match(r'^\s*(\d+)\s{2,}(.+)$', line)
+        if not m_row and re.search(r'(?:\d+%\s+|\d+[.,]\d{2}\s*$)', line):
+            m_row = re.match(r'^\s*(\d+)\s+(.+)$', line)
+
         if not m_row:
-            if result['items'] and len(stripped) <= 60 and not re.search(r'\d+[.,]\d{2}$', stripped):
+            if _ALT_CODE_PAREN_RE.match(stripped) and result['items']:
+                prev_art = result['items'][-1]['article']
+                if prev_art and stripped not in prev_art:
+                    result['items'][-1]['article'] = f"{prev_art} {stripped}".strip()
+                elif not prev_art:
+                    result['items'][-1]['article'] = stripped
+            elif _STANDALONE_CODE_RE.match(stripped) and len(stripped) <= 28:
+                pending_code = stripped
+            elif result['items'] and len(stripped) <= 60 and not re.search(r'\d+[.,]\d{2}$', stripped):
                 if not re.search(r'^(?:ITEM|CODE|DESCRIPTION|TOTAL)', stripped, re.IGNORECASE):
                     result['items'][-1]['description'] = (result['items'][-1]['description'] + ' ' + stripped).strip()
             continue
@@ -412,6 +498,7 @@ def parse_mayer_invoice_pdf_text(layout_text):
         rest = m_row.group(2).strip()
         cols = [c.strip() for c in re.split(r'\s{2,}', rest) if c.strip()]
         if len(cols) < 3:
+            pending_code = ''
             continue
 
         vat_idx = None
@@ -443,18 +530,7 @@ def parse_mayer_invoice_pdf_text(layout_text):
                 amount = parse_float_eu(right_cols[0], 0.0)
                 unit_price = round(amount / qty, 2) if qty > 0 else amount
 
-            if len(pre_qty) >= 3:
-                code = pre_qty[0]
-                hs_code = pre_qty[1]
-                description = ' '.join(pre_qty[2:])
-            elif len(pre_qty) == 2:
-                if re.match(r'^[A-Za-z0-9\-/]+$', pre_qty[0]) and len(pre_qty[0]) <= 24:
-                    code = pre_qty[0]
-                    description = pre_qty[1]
-                else:
-                    description = ' '.join(pre_qty)
-            elif len(pre_qty) == 1:
-                description = pre_qty[0]
+            code, hs_code, description = extract_invoice_code_hs_desc(pre_qty)
         else:
             num_tail = []
             i = len(cols) - 1
@@ -462,6 +538,7 @@ def parse_mayer_invoice_pdf_text(layout_text):
                 num_tail.insert(0, cols[i])
                 i -= 1
             if len(num_tail) < 2:
+                pending_code = ''
                 continue
             pre_nums = cols[:i + 1]
             if len(num_tail) == 3:
@@ -473,11 +550,11 @@ def parse_mayer_invoice_pdf_text(layout_text):
                 unit_price = parse_float_eu(num_tail[0], 0.0)
                 amount = parse_float_eu(num_tail[1], 0.0)
 
-            if len(pre_nums) >= 2:
-                code = pre_nums[0]
-                description = ' '.join(pre_nums[1:])
-            elif len(pre_nums) == 1:
-                description = pre_nums[0]
+            code, hs_code, description = extract_invoice_code_hs_desc(pre_nums)
+
+        if not code and pending_code and not is_invoice_shipping_service(description):
+            code = pending_code
+        pending_code = ''
 
         result['items'].append({
             'item_no': item_no,
@@ -492,16 +569,9 @@ def parse_mayer_invoice_pdf_text(layout_text):
         })
 
     # Фінальна перевірка кожної позиції (після склеювання багаторядкових описів):
-    # ігноруємо доставку ("Transportation and Freight Forwarding Services" тощо)
-    service_keywords = (
-        'transportation and freight forwarding', 'freight forwarding', 'transportation',
-        'transport', 'freight', 'forwarding', 'delivery', 'shipping', 'courier',
-        'logistics', 'доставк', 'перевезен', 'транспорт'
-    )
+    # ігноруємо ТІЛЬКИ реальну доставку ("Transportation and Freight Forwarding Services" тощо)
     for it in result['items']:
-        d_low = (it.get('description') or '').lower()
-        c_low = (it.get('article') or '').strip().lower()
-        it['is_service'] = (not c_low) or any(kw in d_low for kw in service_keywords)
+        it['is_service'] = is_invoice_shipping_service(it.get('description'), it.get('article'))
 
     if result['total_amount'] == 0.0 and result['items']:
         result['total_amount'] = round(sum(i['amount'] for i in result['items']), 2)
@@ -560,13 +630,7 @@ Set is_service=true for shipping/transportation/freight/delivery lines."""
             qty = parse_float_eu(it.get('quantity'), 1.0)
             u_price = parse_float_eu(it.get('unit_price'), 0.0)
             amt = parse_float_eu(it.get('amount'), round(qty * u_price, 2))
-            is_srv = bool(it.get('is_service')) or (not code) or any(
-                kw in desc.lower() for kw in [
-                    'transportation and freight forwarding', 'freight forwarding', 'transportation',
-                    'transport', 'freight', 'delivery', 'shipping', 'forwarding', 'courier',
-                    'logistics', 'доставк', 'перевезен', 'транспорт'
-                ]
-            )
+            is_srv = is_invoice_shipping_service(desc, code)
             parsed_items.append({
                 'item_no': int(it.get('item_no') or idx),
                 'article': code,
