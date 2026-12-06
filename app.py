@@ -1238,17 +1238,6 @@ def init_db():
         cursor.execute("ALTER TABLE lost_demand ADD COLUMN machine_model_part_type TEXT DEFAULT '';")
 
     cursor.execute('''
-        CREATE TABLE IF NOT EXISTS notes (
-            id SERIAL PRIMARY KEY,
-            title TEXT,
-            content TEXT NOT NULL,
-            tag TEXT DEFAULT 'Нотатка',
-            ink_color TEXT DEFAULT '#1e3a8a',
-            created_at TEXT
-        )
-    ''')
-
-    cursor.execute('''
         CREATE TABLE IF NOT EXISTS email_templates (
             id SERIAL PRIMARY KEY,
             name TEXT NOT NULL UNIQUE,
@@ -1392,12 +1381,16 @@ def index():
         a_amt = float(row['actual_amount'] or 0)
         total_planned += p_amt
         total_actual += a_amt
+        raw_m = (row['month_name'] or '').strip()
+        raw_pd = (row['payment_date'] or '').strip()
         finance_plans.append({
-            'id': row['id'], 'client_id': row['client_id'], 'client_name': row['client_name'],
+            'id': int(row['id']), 'client_id': int(row['client_id']), 'client_name': row['client_name'],
             'country': row['client_country'] if row['client_country'] else '-',
-            'planned_amount': p_amt, 'month_name': row['month_name'] if row['month_name'] else '-',
+            'planned_amount': round(p_amt, 2),
+            'month_name': '' if raw_m == '-' else raw_m,
             'plan_year': int(row['plan_year'] or 2026),
-            'actual_amount': a_amt, 'payment_date': row['payment_date'] if row['payment_date'] else '-'
+            'actual_amount': round(a_amt, 2),
+            'payment_date': '' if raw_pd == '-' else raw_pd
         })
     total_remaining = total_planned - total_actual
     
@@ -1468,10 +1461,6 @@ def index():
         td['total_lost_value'] = round(float(td.get('total_lost_value') or 0.0), 2)
         top_demand.append(td)
 
-    dict_cursor.execute("SELECT * FROM notes ORDER BY id DESC")
-    notes_raw = dict_cursor.fetchall()
-    notes_list = [dict(n) for n in notes_raw]
-
     dict_cursor.execute("SELECT id, name FROM clients WHERE is_active IS NOT FALSE ORDER BY name ASC")
     all_selector_clients = dict_cursor.fetchall()
 
@@ -1532,12 +1521,13 @@ def index():
     abc_map, _, _ = calculate_clients_abc(conn, metric='actual')
 
     dict_cursor.execute("""
-        SELECT sp.client_id, sp.month_name, COALESCE(sp.plan_year, 2026) as plan_year,
+        SELECT sp.id, sp.client_id, sp.month_name, COALESCE(sp.plan_year, 2026) as plan_year,
                sp.planned_amount, sp.actual_amount
         FROM sales_plans sp
     """)
     abc_sales_data = [
         {
+            'id': int(r['id']),
             'client_id': int(r['client_id']),
             'month_name': r['month_name'] or '',
             'plan_year': int(r['plan_year'] or 2026),
@@ -1689,7 +1679,6 @@ def index():
         top_demand=top_demand,
         demand_stats=demand_stats,
         part_groups_presets=LOST_DEMAND_PART_GROUPS,
-        notes_list=notes_list,
         json_abc_sales=json.dumps(abc_sales_data, ensure_ascii=False),
         json_abc_clients=json.dumps(abc_clients_base, ensure_ascii=False),
         json_lost_demand_report=json.dumps(lost_demand_report_data, ensure_ascii=False),
@@ -1850,58 +1839,6 @@ def import_clients_excel():
         print(f"❌ Помилка імпорту клієнтів: {e}")
 
     return redirect(url_for('index'))
-
-@app.route('/add_note', methods=['POST'])
-@login_required
-def add_note():
-    title = request.form.get('title', '').strip()
-    content = request.form.get('content', '').strip()
-    tag = request.form.get('tag', 'Нотатка').strip()
-    ink_color = request.form.get('ink_color', '#1e3a8a').strip()
-    
-    if content:
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        created_at = datetime.now().strftime("%Y-%m-%d %H:%M")
-        cursor.execute(
-            "INSERT INTO notes (title, content, tag, ink_color, created_at) VALUES (%s, %s, %s, %s, %s)",
-            (title if title else 'Без назви', content, tag, ink_color, created_at)
-        )
-        conn.commit()
-        cursor.close()
-        conn.close()
-    return redirect(url_for('index', tab='notepad'))
-
-@app.route('/edit_note/<int:note_id>', methods=['POST'])
-@login_required
-def edit_note(note_id):
-    title = request.form.get('title', '').strip()
-    content = request.form.get('content', '').strip()
-    tag = request.form.get('tag', 'Нотатка').strip()
-    ink_color = request.form.get('ink_color', '#1e3a8a').strip()
-    
-    if content:
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute(
-            "UPDATE notes SET title = %s, content = %s, tag = %s, ink_color = %s WHERE id = %s",
-            (title if title else 'Без назви', content, tag, ink_color, note_id)
-        )
-        conn.commit()
-        cursor.close()
-        conn.close()
-    return redirect(url_for('index', tab='notepad'))
-
-@app.route('/delete_note/<int:note_id>', methods=['POST'])
-@login_required
-def delete_note(note_id):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("DELETE FROM notes WHERE id = %s", (note_id,))
-    conn.commit()
-    cursor.close()
-    conn.close()
-    return redirect(url_for('index', tab='notepad'))
 
 @app.route('/toggle_client_status/<int:client_id>', methods=['POST'])
 @login_required
@@ -3139,90 +3076,158 @@ def delete_client(client_id):
 @app.route('/add_finance_plan', methods=['POST'])
 @login_required
 def add_finance_plan():
-    client_id = request.form.get('client_id')
+    is_ajax = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+    client_id = (request.form.get('client_id') or '').strip()
     planned_amount = request.form.get('planned_amount', 0)
-    month_name = request.form.get('month_name', '')
+    month_name = (request.form.get('month_name') or '').strip()
+    if month_name == '-':
+        month_name = ''
     actual_amount = request.form.get('actual_amount', 0)
-    payment_date = request.form.get('payment_date', '')
-    raw_year = request.form.get('plan_year', str(datetime.now().year)).strip()
+    payment_date = (request.form.get('payment_date') or '').strip()
+    if payment_date == '-':
+        payment_date = ''
+    raw_year = (request.form.get('plan_year') or str(datetime.now().year)).strip()
+    ret_year = (request.form.get('current_finance_year') or raw_year).strip()
+    ret_month = (request.form.get('current_finance_month') or '').strip()
+
     try:
         plan_year = int(raw_year)
     except Exception:
         plan_year = datetime.now().year
-    
-    try:
-        p_amt = float(planned_amount) if planned_amount else 0.0
-    except Exception:
-        p_amt = 0.0
 
-    try:
-        a_amt = float(actual_amount) if actual_amount else 0.0
-    except Exception:
-        a_amt = 0.0
+    p_amt = round(parse_float_safe(planned_amount, 0.0), 2)
+    a_amt = round(parse_float_safe(actual_amount, 0.0), 2)
 
-    if client_id:
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        
+    if not client_id or not client_id.isdigit():
+        if is_ajax:
+            return jsonify({'success': False, 'message': 'Оберіть клієнта зі списку!'}), 400
+        return redirect(url_for('index', tab='finance', finance_year=ret_year, finance_month=ret_month))
+
+    cid_int = int(client_id)
+    conn = get_db_connection()
+    cursor = conn.cursor()
+
+    cursor.execute(
+        "SELECT id, planned_amount, actual_amount, payment_date FROM sales_plans WHERE client_id = %s AND COALESCE(plan_year, 2026) = %s AND month_name = %s ORDER BY id DESC LIMIT 1",
+        (cid_int, plan_year, month_name)
+    )
+    existing = cursor.fetchone()
+    updated_existing = False
+
+    if existing:
+        plan_id = int(existing[0])
+        cur_fact = float(existing[2] or 0)
+        new_fact = round(cur_fact + a_amt, 2) if a_amt > 0 else round(cur_fact, 2)
+        final_pay_date = payment_date if payment_date else (existing[3] or '')
+        if final_pay_date == '-':
+            final_pay_date = ''
         cursor.execute(
-            "SELECT id, planned_amount, actual_amount FROM sales_plans WHERE client_id = %s AND COALESCE(plan_year, 2026) = %s AND month_name = %s ORDER BY id DESC LIMIT 1",
-            (client_id, plan_year, month_name)
+            "UPDATE sales_plans SET planned_amount = %s, actual_amount = %s, payment_date = %s, plan_year = %s WHERE id = %s",
+            (p_amt, new_fact, final_pay_date if final_pay_date else None, plan_year, plan_id)
         )
-        existing = cursor.fetchone()
-        
-        if existing:
-            plan_id = existing[0]
-            cur_fact = float(existing[2] or 0)
-            new_fact = cur_fact + a_amt if a_amt > 0 else cur_fact
-            cursor.execute(
-                "UPDATE sales_plans SET planned_amount = %s, actual_amount = %s, payment_date = COALESCE(NULLIF(%s, ''), payment_date), plan_year = %s WHERE id = %s",
-                (p_amt, new_fact, payment_date, plan_year, plan_id)
-            )
-        else:
-            cursor.execute(
-                "INSERT INTO sales_plans (client_id, planned_amount, month_name, actual_amount, payment_date, plan_year) VALUES (%s, %s, %s, %s, %s, %s)",
-                (client_id, p_amt, month_name, a_amt, payment_date if payment_date else None, plan_year)
-            )
-            
-        conn.commit()
-        cursor.close()
-        conn.close()
-    return redirect(url_for('index', tab='finance', finance_year=plan_year, finance_month=month_name))
+        updated_existing = True
+    else:
+        new_fact = a_amt
+        final_pay_date = payment_date
+        cursor.execute(
+            "INSERT INTO sales_plans (client_id, planned_amount, month_name, actual_amount, payment_date, plan_year) VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+            (cid_int, p_amt, month_name, new_fact, final_pay_date if final_pay_date else None, plan_year)
+        )
+        plan_id = int(cursor.fetchone()[0])
+
+    cursor.execute("SELECT name, country FROM clients WHERE id = %s", (cid_int,))
+    cli_row = cursor.fetchone()
+    cli_name = cli_row[0] if cli_row and cli_row[0] else ''
+    cli_country = cli_row[1] if cli_row and cli_row[1] else '-'
+
+    conn.commit()
+    cursor.close()
+    conn.close()
+
+    if is_ajax:
+        return jsonify({
+            'success': True,
+            'updated_existing': updated_existing,
+            'plan': {
+                'id': plan_id,
+                'client_id': cid_int,
+                'client_name': cli_name,
+                'country': cli_country,
+                'plan_year': plan_year,
+                'planned_amount': p_amt,
+                'month_name': month_name,
+                'actual_amount': new_fact,
+                'payment_date': final_pay_date or ''
+            }
+        })
+    return redirect(url_for('index', tab='finance', finance_year=ret_year, finance_month=ret_month))
 
 @app.route('/edit_finance_plan/<int:plan_id>', methods=['POST'])
 @login_required
 def edit_finance_plan(plan_id):
-    planned_amount = request.form.get('planned_amount', 0)
-    month_name = request.form.get('month_name', '')
-    actual_amount = request.form.get('actual_amount', 0)
-    payment_date = request.form.get('payment_date', '')
-    raw_year = request.form.get('plan_year', '2026').strip()
+    is_ajax = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+    planned_amount = parse_float_safe(request.form.get('planned_amount', 0), 0.0)
+    month_name = (request.form.get('month_name') or '').strip()
+    if month_name == '-':
+        month_name = ''
+    actual_amount = parse_float_safe(request.form.get('actual_amount', 0), 0.0)
+    payment_date = (request.form.get('payment_date') or '').strip()
+    if payment_date == '-':
+        payment_date = ''
+    raw_year = (request.form.get('plan_year') or '2026').strip()
+    ret_year = (request.form.get('current_finance_year') or raw_year).strip()
+    ret_month = (request.form.get('current_finance_month') or '').strip()
     try:
         plan_year = int(raw_year)
     except Exception:
         plan_year = 2026
+
+    p_amt = round(planned_amount, 2)
+    a_amt = round(actual_amount, 2)
+
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute(
-        "UPDATE sales_plans SET planned_amount=%s, month_name=%s, actual_amount=%s, payment_date=%s, plan_year=%s WHERE id=%s",
-        (planned_amount if planned_amount else 0, month_name, actual_amount if actual_amount else 0, payment_date, plan_year, plan_id)
+        "UPDATE sales_plans SET planned_amount=%s, month_name=%s, actual_amount=%s, payment_date=%s, plan_year=%s WHERE id=%s RETURNING client_id",
+        (p_amt, month_name, a_amt, payment_date if payment_date else None, plan_year, plan_id)
     )
+    row = cursor.fetchone()
+    cid = int(row[0]) if row else None
     conn.commit()
     cursor.close()
     conn.close()
-    return redirect(url_for('index', tab='finance', finance_year=plan_year, finance_month=month_name))
+
+    if is_ajax:
+        return jsonify({
+            'success': True,
+            'plan': {
+                'id': int(plan_id),
+                'client_id': cid,
+                'plan_year': plan_year,
+                'planned_amount': p_amt,
+                'month_name': month_name,
+                'actual_amount': a_amt,
+                'payment_date': payment_date
+            }
+        })
+    return redirect(url_for('index', tab='finance', finance_year=ret_year, finance_month=ret_month))
 
 @app.route('/delete_finance_plan/<int:plan_id>', methods=['POST'])
 @login_required
 def delete_finance_plan(plan_id):
-    return_year = request.form.get('finance_year', str(datetime.now().year)).strip()
+    is_ajax = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+    ret_year = (request.form.get('current_finance_year') or request.form.get('finance_year') or str(datetime.now().year)).strip()
+    ret_month = (request.form.get('current_finance_month') or '').strip()
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute("DELETE FROM sales_plans WHERE id=%s", (plan_id,))
     conn.commit()
     cursor.close()
     conn.close()
-    return redirect(url_for('index', tab='finance', finance_year=return_year))
+
+    if is_ajax:
+        return jsonify({'success': True, 'id': int(plan_id)})
+    return redirect(url_for('index', tab='finance', finance_year=ret_year, finance_month=ret_month))
 
 @app.route('/copy_finance_plan_year', methods=['POST'])
 @login_required
