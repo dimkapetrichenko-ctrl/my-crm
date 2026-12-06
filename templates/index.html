@@ -5,6 +5,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;600;700&family=Marck+Script&family=Neucha&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 
 <!-- КОМПАКТНІ ВЕРХНІ ФІНАНСОВІ ВІДЖЕТИ -->
 <div class="row g-2 mb-1">
@@ -12,7 +13,7 @@
         <div class="card py-1 px-3 border-start border-4 border-warning shadow-xs">
             <div class="d-flex justify-content-between align-items-center">
                 <div>
-                    <span class="text-uppercase text-muted fw-bold" style="font-size: 0.65rem; letter-spacing: 0.5px;">📁 Усього заплановано</span>
+                    <span class="text-uppercase text-muted fw-bold" style="font-size: 0.65rem; letter-spacing: 0.5px;">📁 Усього заплановано ({% if finance_year_filter == "all" %}Усі роки{% else %}{{ finance_year_filter or "2026" }}{% endif %})</span>
                     <h5 class="mb-0 fw-bold text-dark" style="font-size: 1.15rem;">{{ "{:,.2f}".format(total_planned or 0) }} €</h5>
                 </div>
                 <div class="bg-warning-subtle text-warning p-1.5 rounded-circle fs-5 d-flex align-items-center justify-content-center" style="width: 32px; height: 32px;">
@@ -630,6 +631,9 @@
                 <button type="button" id="btn-demand-sub-top10" class="btn btn-sm btn-outline-light fw-semibold px-3 py-1" onclick="switchDemandSubTab('top10')">
                     🔥 ТОП-10 дефіцитних артикулів <span class="badge bg-danger text-white ms-1">{{ top_demand|length }}</span>
                 </button>
+                <button type="button" id="btn-demand-sub-reports" class="btn btn-sm btn-outline-warning fw-semibold px-3 py-1" onclick="switchDemandSubTab('reports')">
+                    📊 Звіти та діаграми
+                </button>
             </div>
             <div class="small text-white-50 d-none d-lg-block" style="font-size: 0.76rem;">
                 💡 Клікайте <strong class="text-white">Так / Ні</strong>, <strong class="text-white">Джерело ціни</strong> та <strong class="text-white">Виробник</strong> прямо в рядку — зміни зберігаються автоматично
@@ -927,6 +931,198 @@
                 </table>
             </div>
         </div>
+
+        <!-- ПІДВКЛАДКА 3: ЗВІТИ ТА ДІАГРАМИ (УПУЩЕНА ВИГОДА + ПОРІВНЯННЯ З ІНВОЙСАМИ) -->
+        <div id="demand-subtab-reports" style="display: none;">
+            <!-- ПАНЕЛЬ ФІЛЬТРІВ ЗВІТУ -->
+            <div class="p-2.5 bg-light border-bottom" style="font-size: 0.8rem;">
+                <div class="row g-1.5 align-items-end mb-1.5">
+                    <div class="col-md-2">
+                        <label class="form-label mb-0 fw-bold small">📅 Дата з:</label>
+                        <input type="date" id="rep-date-from" class="form-control form-control-sm" onchange="renderDemandReports()">
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label mb-0 fw-bold small">📅 Дата по:</label>
+                        <input type="date" id="rep-date-to" class="form-control form-control-sm" onchange="renderDemandReports()">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label mb-0 fw-bold small">⚡ Швидкий період:</label>
+                        <div class="btn-group btn-group-sm w-100" role="group">
+                            <button type="button" class="btn btn-outline-secondary py-0.5 px-1.5" onclick="setReportPeriod('all')">Весь</button>
+                            <button type="button" class="btn btn-outline-secondary py-0.5 px-1.5" onclick="setReportPeriod('2026')">2026</button>
+                            <button type="button" class="btn btn-outline-secondary py-0.5 px-1.5" onclick="setReportPeriod('2027')">2027</button>
+                            <button type="button" class="btn btn-outline-secondary py-0.5 px-1.5" onclick="setReportPeriod('30d')">30 дн.</button>
+                            <button type="button" class="btn btn-outline-secondary py-0.5 px-1.5" onclick="setReportPeriod('month')">Місяць</button>
+                        </div>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label mb-0 fw-bold small">Каталог MAYER:</label>
+                        <select id="rep-catalog" class="form-select form-select-sm" onchange="renderDemandReports()">
+                            <option value="">Усі</option>
+                            <option value="Так">✅ Так</option>
+                            <option value="Ні">❌ Ні</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label mb-0 fw-bold small">Склад UA:</label>
+                        <select id="rep-warehouse" class="form-select form-select-sm" onchange="renderDemandReports()">
+                            <option value="">Усі</option>
+                            <option value="Так">🇺🇦 Так</option>
+                            <option value="Ні">🇺🇦 Ні</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="row g-1.5 align-items-end">
+                    <div class="col-md-3">
+                        <label class="form-label mb-0 fw-bold small">📂 Група запчастин:</label>
+                        <select id="rep-part-group" class="form-select form-select-sm" onchange="renderDemandReports()">
+                            <option value="">Усі групи</option>
+                            {% for pg in part_groups_presets %}
+                            <option value="{{ pg }}">{{ pg }}</option>
+                            {% endfor %}
+                            <option value="__none__">⚪ Не вказано</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label mb-0 fw-bold small">🌍 Країна:</label>
+                        <select id="rep-country" class="form-select form-select-sm" onchange="renderDemandReports()">
+                            <option value="">Усі країни</option>
+                            {% for c_item in countries %}
+                            <option value="{{ c_item }}">{{ c_item }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label mb-0 fw-bold small">🏢 Клієнт:</label>
+                        <select id="rep-client" class="form-select form-select-sm" onchange="renderDemandReports()">
+                            <option value="">Усі клієнти</option>
+                            {% for sel_c in all_selector_clients %}
+                            <option value="{{ sel_c[0] }}">{{ sel_c[1] }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-1">
+                        <label class="form-label mb-0 fw-bold small">Бренд:</label>
+                        <select id="rep-brand" class="form-select form-select-sm" onchange="renderDemandReports()">
+                            <option value="">Усі</option>
+                            <option value="Vaderstad">Vaderstad</option>
+                            <option value="Horsch">Horsch</option>
+                            <option value="Bednar">Bednar</option>
+                            <option value="Kverneland">Kverneland</option>
+                            <option value="Pottinger">Pottinger</option>
+                            <option value="Gaspardo">Gaspardo</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label mb-0 fw-bold small">Виробник:</label>
+                        <select id="rep-manufacturer" class="form-select form-select-sm" onchange="renderDemandReports()">
+                            <option value="">Усі</option>
+                            <option value="Оригінал">⭐ Оригінал</option>
+                            <option value="Замінник">⚙️ Замінник</option>
+                            <option value="__none__">⚪ Не вказано</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2 d-flex gap-1">
+                        <button type="button" class="btn btn-sm btn-outline-secondary px-2" onclick="resetDemandReportFilters()" title="Скинути фільтри звіту">🔄</button>
+                        <button type="button" class="btn btn-sm btn-success fw-bold flex-fill" onclick="exportDemandReportExcel()">
+                            <i class="bi bi-file-earmark-excel"></i> Звіт Excel
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- KPI-РЯДОК ЗВІТУ -->
+            <div class="p-3 bg-white">
+                <div class="row g-2 mb-3">
+                    <div class="col-md-3">
+                        <div class="border rounded p-2 border-start border-4 border-danger bg-light-subtle h-100">
+                            <div class="text-uppercase text-muted fw-bold" style="font-size: 0.65rem;">🔴 Упущена вигода (за фільтром)</div>
+                            <h5 class="mb-0 fw-bold text-danger font-monospace" id="rep-kpi-lost">0.00 €</h5>
+                            <small class="text-muted" id="rep-kpi-lost-meta">0 запитів · 0 шт.</small>
+                        </div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="border rounded p-2 border-start border-4 border-success bg-light-subtle h-100">
+                            <div class="text-uppercase text-muted fw-bold" style="font-size: 0.65rem;">🟢 Продажі за інвойсами</div>
+                            <h5 class="mb-0 fw-bold text-success font-monospace" id="rep-kpi-sales">0.00 €</h5>
+                            <small class="text-muted" id="rep-kpi-sales-meta">0 інвойсів (товари: 0.00 €)</small>
+                        </div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="border rounded p-2 border-start border-4 border-primary bg-light-subtle h-100">
+                            <div class="text-uppercase text-muted fw-bold" style="font-size: 0.65rem;">⚖️ Загальний попит (Продажі + Втрати)</div>
+                            <h5 class="mb-0 fw-bold text-primary font-monospace" id="rep-kpi-total-demand">0.00 €</h5>
+                            <small class="text-muted" id="rep-kpi-loss-ratio">Частка втрат: 0.0%</small>
+                        </div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="border rounded p-2 border-start border-4 border-warning bg-light-subtle h-100">
+                            <div class="text-uppercase text-muted fw-bold" style="font-size: 0.65rem;">📦 Каталог MAYER (Так / Ні)</div>
+                            <div class="fw-bold font-monospace text-dark" style="font-size: 0.92rem;" id="rep-kpi-cat-split">0 € / 0 €</div>
+                            <small class="text-muted" id="rep-kpi-cat-pct">Склад: 0% · Розширення: 0%</small>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ДІАГРАМИ (CHART.JS) -->
+                <div class="row g-3 mb-3">
+                    <div class="col-lg-7">
+                        <div class="card border shadow-xs h-100">
+                            <div class="card-header bg-light py-1.5 px-3 fw-bold small">📈 Динаміка по місяцях: Продажі (Інвойси) vs Упущена вигода (€)</div>
+                            <div class="card-body p-2" style="height: 260px;">
+                                <canvas id="repChartMonthly"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-lg-5">
+                        <div class="card border shadow-xs h-100">
+                            <div class="card-header bg-light py-1.5 px-3 fw-bold small">🌍 Упущена вигода по країнах (€)</div>
+                            <div class="card-body p-2" style="height: 260px;">
+                                <canvas id="repChartCountries"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-lg-6">
+                        <div class="card border shadow-xs h-100">
+                            <div class="card-header bg-light py-1.5 px-3 fw-bold small">📂 Упущена вигода за групами запчастин (Є в MAYER vs Немає)</div>
+                            <div class="card-body p-2" style="height: 280px;">
+                                <canvas id="repChartGroups"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-lg-6">
+                        <div class="card border shadow-xs h-100">
+                            <div class="card-header bg-light py-1.5 px-3 fw-bold small">🏢 ТОП-10 клієнтів: Продажі (Інвойси) vs Упущена вигода (€)</div>
+                            <div class="card-body p-2" style="height: 280px;">
+                                <canvas id="repChartClients"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ЗВЕДЕНІ АНАЛІТИЧНІ ТАБЛИЦІ -->
+                <div class="card border shadow-xs">
+                    <div class="card-header bg-dark text-white py-1.5 px-2.5 d-flex flex-wrap align-items-center justify-content-between gap-1.5">
+                        <span class="fw-bold small">📋 Аналітичні таблиці за розрізами:</span>
+                        <div class="btn-group btn-group-sm flex-wrap" role="group">
+                            <button type="button" id="btn-reptbl-groups" class="btn btn-light text-dark fw-bold py-0.5 px-2" onclick="switchReportTable('groups')">📂 Групи запчастин</button>
+                            <button type="button" id="btn-reptbl-clients" class="btn btn-outline-light py-0.5 px-2" onclick="switchReportTable('clients')">🏢 Клієнти (vs Інвойси)</button>
+                            <button type="button" id="btn-reptbl-countries" class="btn btn-outline-light py-0.5 px-2" onclick="switchReportTable('countries')">🌍 Країни</button>
+                            <button type="button" id="btn-reptbl-brands" class="btn btn-outline-light py-0.5 px-2" onclick="switchReportTable('brands')">🚜 Бренди</button>
+                            <button type="button" id="btn-reptbl-months" class="btn btn-outline-light py-0.5 px-2" onclick="switchReportTable('months')">📅 По місяцях</button>
+                            <button type="button" id="btn-reptbl-invoices" class="btn btn-outline-light py-0.5 px-2" onclick="switchReportTable('invoices')">🧾 Інвойси</button>
+                        </div>
+                    </div>
+                    <div class="table-responsive" style="max-height: 45vh; overflow-y: auto;">
+                        <table class="table table-sm table-hover align-middle mb-0" style="font-size: 0.82rem;">
+                            <thead class="table-light position-sticky top-0" id="rep-table-head"></thead>
+                            <tbody id="rep-table-body"></tbody>
+                            <tfoot class="table-light fw-bold border-top position-sticky bottom-0" id="rep-table-foot"></tfoot>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
     </div>
 </div>
 
@@ -1059,6 +1255,12 @@
 
 <!-- ВІКНО: РІЧНИЙ ПЛАН -->
 <div id="window-finance-win" class="crm-window" style="display: none;">
+    {% if request.args.get('plan_copied') is not none %}
+    <div class="alert alert-success alert-dismissible fade show py-2 px-3 mb-2 small shadow-xs" role="alert">
+        ✅ <strong>План перенесено!</strong> Створено <strong>{{ request.args.get('plan_copied') }}</strong> нових планових записів на <strong>{{ finance_year_filter }}</strong> рік.
+        <button type="button" class="btn-close py-2" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+    {% endif %}
     <div class="row g-3">
         <div class="col-md-3">
             <div class="card shadow-sm border-0">
@@ -1075,18 +1277,28 @@
                                 {% endfor %}
                             </datalist>
                         </div>
+                        <div class="row g-2 mb-2">
+                            <div class="col-5">
+                                <label class="form-label mb-0 small fw-bold text-primary">📅 Рік плану:</label>
+                                <select name="plan_year" class="form-select form-select-sm fw-bold border-primary text-primary">
+                                    <option value="2026" {% if finance_year_filter == '2026' %}selected{% endif %}>2026</option>
+                                    <option value="2027" {% if finance_year_filter == '2027' %}selected{% endif %}>2027</option>
+                                    <option value="2028" {% if finance_year_filter == '2028' %}selected{% endif %}>2028</option>
+                                </select>
+                            </div>
+                            <div class="col-7">
+                                <label class="form-label mb-0 small text-muted">Місяць:</label>
+                                <select name="month_name" class="form-select form-select-sm">
+                                    <option value="Січень">Січень</option><option value="Лютий">Лютий</option><option value="Березень">Березень</option>
+                                    <option value="Квітень">Квітень</option><option value="Травень">Травень</option><option value="Червень">Червень</option>
+                                    <option value="Липень">Липень</option><option value="Серпень">Серпень</option><option value="Вересень">Вересень</option>
+                                    <option value="Жовтень">Жовтень</option><option value="Листопад">Листопад</option><option value="Грудень">Грудень</option>
+                                </select>
+                            </div>
+                        </div>
                         <div class="mb-2">
                             <label class="form-label mb-0 small text-muted">Заплановано надходження, EUR:</label>
                             <input type="number" step="0.01" name="planned_amount" class="form-control form-control-sm fw-bold text-primary" required>
-                        </div>
-                        <div class="mb-2">
-                            <label class="form-label mb-0 small text-muted">Місяць:</label>
-                            <select name="month_name" class="form-select form-select-sm">
-                                <option value="Січень">Січень</option><option value="Лютий">Лютий</option><option value="Березень">Березень</option>
-                                <option value="Квітень">Квітень</option><option value="Травень">Травень</option><option value="Червень">Червень</option>
-                                <option value="Липень" selected>Липень</option><option value="Серпень">Серпень</option><option value="Вересень">Вересень</option>
-                                <option value="Жовтень">Жовтень</option><option value="Листопад">Листопад</option><option value="Грудень">Грудень</option>
-                            </select>
                         </div>
                         <div class="mb-2">
                             <label class="form-label mb-0 small text-muted">Фактичне надходження, EUR:</label>
@@ -1103,11 +1315,25 @@
         </div>
         <div class="col-md-9">
             <div class="card shadow-sm border-0">
-                <div class="card-header bg-white py-2.5 d-flex justify-content-between align-items-center flex-wrap gap-2 border-bottom">
-                    <span class="fw-bold text-dark">📋 Зведена відомість річного плану</span>
+                <div class="card-header bg-white py-2 d-flex justify-content-between align-items-center flex-wrap gap-2 border-bottom">
+                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                        <span class="fw-bold text-dark">📋 Річний план:</span>
+                        <div class="btn-group btn-group-sm" role="group">
+                            {% for yr in ['2026', '2027', '2028', 'all'] %}
+                            <a href="/?tab=finance&finance_year={{ yr }}&finance_month={{ finance_month_filter }}"
+                               class="btn {% if finance_year_filter == yr %}btn-primary fw-bold{% else %}btn-outline-secondary{% endif %}">
+                                {% if yr == 'all' %}Усі роки{% elif yr == '2027' %}🚀 2027{% else %}{{ yr }}{% endif %}
+                            </a>
+                            {% endfor %}
+                        </div>
+                        <button type="button" class="btn btn-sm btn-outline-success fw-bold" data-bs-toggle="modal" data-bs-target="#copyFinanceYearModal" title="Скопіювати планові рядки з 2026 року на 2027 рік із коефіцієнтом росту">
+                            📋 Перенести план на 2027
+                        </button>
+                    </div>
                     <form method="GET" action="/" class="d-flex align-items-center gap-1 mb-0">
                         <input type="hidden" name="tab" value="finance">
-                        <select name="finance_month" class="form-select form-select-sm bg-light text-dark fw-semibold" onchange="this.form.submit()" style="max-width: 160px; cursor: pointer;">
+                        <input type="hidden" name="finance_year" value="{{ finance_year_filter }}">
+                        <select name="finance_month" class="form-select form-select-sm bg-light text-dark fw-semibold" onchange="this.form.submit()" style="max-width: 155px; cursor: pointer;">
                             <option value="">📅 Усі місяці</option>
                             {% for m in ["Січень", "Лютий", "Березень", "Квітень", "Травень", "Червень", "Липень", "Серпень", "Вересень", "Жовтень", "Листопад", "Грудень"] %}
                             <option value="{{ m }}" {% if finance_month_filter == m %}selected{% endif %}>{{ m }}</option>
@@ -1119,7 +1345,7 @@
                     <table class="table table-hover align-middle mb-0" style="font-size: 0.85rem; width:100%;">
                         <thead class="table-light position-sticky top-0">
                             <tr>
-                                <th>Назва клієнта</th><th>Країна</th><th class="text-end text-primary">Заплановано, EUR</th><th>Місяць</th><th class="text-end text-success">Фактично, EUR</th><th>Дата надходження</th><th class="text-center">Дія</th>
+                                <th>Назва клієнта</th><th>Країна</th><th class="text-center">Рік</th><th class="text-end text-primary">Заплановано, EUR</th><th>Місяць</th><th class="text-end text-success">Фактично, EUR</th><th>Дата надходження</th><th class="text-center">Дія</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -1127,20 +1353,28 @@
                             <tr>
                                 <td><a href="/client/{{ plan.client_id }}" class="fw-bold text-decoration-none text-dark">🏢 {{ plan.client_name }}</a></td>
                                 <td><span class="badge badge-soft-secondary">📍 {{ plan.country }}</span></td>
+                                <td class="text-center"><span class="badge {% if plan.plan_year == 2027 %}bg-primary{% else %}bg-secondary-subtle text-dark border{% endif %} font-monospace">{{ plan.plan_year }}</span></td>
                                 <td class="text-end fw-bold text-primary">{{ "{:,.2f}".format(plan.planned_amount) }} €</td>
                                 <td><span class="badge bg-light text-dark border px-2">{{ plan.month_name }}</span></td>
                                 <td class="text-end fw-bold text-success">{{ "{:,.2f}".format(plan.actual_amount) }} €</td>
                                 <td class="text-muted small">{{ plan.payment_date }}</td>
                                 <td class="text-center">
                                     <button class="btn btn-xs btn-outline-secondary py-0 px-1.5 fw-bold btn-edit-finance" 
-                                            data-id="{{ plan.id }}" data-client="{{ plan.client_name }}" data-planned="{{ plan.planned_amount }}" data-month="{{ plan.month_name }}" data-actual="{{ plan.actual_amount }}" data-date="{{ plan.payment_date or '' }}">✏ Ред.</button>
+                                            data-id="{{ plan.id }}" data-client="{{ plan.client_name }}" data-year="{{ plan.plan_year }}" data-planned="{{ plan.planned_amount }}" data-month="{{ plan.month_name }}" data-actual="{{ plan.actual_amount }}" data-date="{{ plan.payment_date or '' }}">✏ Ред.</button>
                                 </td>
                             </tr>
                             {% endfor %}
+                            {% if not finance_plans %}
+                            <tr>
+                                <td colspan="8" class="text-center text-muted py-4">
+                                    Записів плану за <strong>{% if finance_year_filter == 'all' %}усі роки{% else %}{{ finance_year_filter }} рік{% endif %}</strong> ще немає. Додайте перший рядок зліва або натисніть <strong>«📋 Перенести план на 2027»</strong>.
+                                </td>
+                            </tr>
+                            {% endif %}
                         </tbody>
                         <tfoot class="table-light fw-bold border-top text-dark position-sticky bottom-0">
                             <tr>
-                                <td colspan="2" class="text-end text-uppercase">💰 Разом підсумки:</td>
+                                <td colspan="3" class="text-end text-uppercase">💰 Разом підсумки:</td>
                                 <td class="text-end text-primary fs-6">{{ "{:,.2f}".format(total_planned) }} €</td>
                                 <td></td>
                                 <td class="text-end text-success fs-6">{{ "{:,.2f}".format(total_actual) }} €</td>
@@ -1201,13 +1435,21 @@
                     </select>
                 </div>
                 <div class="col-md-2">
-                    <label class="form-label mb-0 fw-bold small">Місяць:</label>
-                    <select id="abc-month" class="form-select form-select-sm" onchange="renderAbcAnalysis()">
-                        <option value="">📅 Усі місяці</option>
-                        {% for m in ["Січень", "Лютий", "Березень", "Квітень", "Травень", "Червень", "Липень", "Серпень", "Вересень", "Жовтень", "Листопад", "Грудень"] %}
-                        <option value="{{ m }}">{{ m }}</option>
-                        {% endfor %}
-                    </select>
+                    <label class="form-label mb-0 fw-bold small">Рік / Місяць:</label>
+                    <div class="d-flex gap-1">
+                        <select id="abc-year" class="form-select form-select-sm fw-bold" style="width: 44%;" onchange="renderAbcAnalysis()">
+                            <option value="">Усі</option>
+                            <option value="2026">2026</option>
+                            <option value="2027">2027</option>
+                            <option value="2028">2028</option>
+                        </select>
+                        <select id="abc-month" class="form-select form-select-sm" style="width: 56%;" onchange="renderAbcAnalysis()">
+                            <option value="">Усі міс.</option>
+                            {% for m in ["Січень", "Лютий", "Березень", "Квітень", "Травень", "Червень", "Липень", "Серпень", "Вересень", "Жовтень", "Листопад", "Грудень"] %}
+                            <option value="{{ m }}">{{ m }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
                 </div>
                 <div class="col-md-2">
                     <label class="form-label mb-0 fw-bold small">Канал:</label>
@@ -1624,9 +1866,19 @@
             </div>
             <form id="editFinanceForm" method="POST" action="">
                 <div class="modal-body p-3 bg-light-subtle" style="font-size: 0.85rem;">
-                    <div class="mb-2">
-                        <label class="form-label mb-0 small text-muted">Заплановано надходження, EUR:</label>
-                        <input type="number" step="0.01" name="planned_amount" id="edit_planned_amount" class="form-control form-control-sm fw-bold text-primary" required>
+                    <div class="row g-2 mb-2">
+                        <div class="col-5">
+                            <label class="form-label mb-0 small fw-bold text-primary">📅 Рік плану:</label>
+                            <select name="plan_year" id="edit_plan_year" class="form-select form-select-sm fw-bold border-primary text-primary">
+                                <option value="2026">2026</option>
+                                <option value="2027">2027</option>
+                                <option value="2028">2028</option>
+                            </select>
+                        </div>
+                        <div class="col-7">
+                            <label class="form-label mb-0 small text-muted">Заплановано надходження, EUR:</label>
+                            <input type="number" step="0.01" name="planned_amount" id="edit_planned_amount" class="form-control form-control-sm fw-bold text-primary" required>
+                        </div>
                     </div>
                     <div class="mb-2">
                         <label class="form-label mb-0 small text-muted">Місяць:</label>
@@ -1649,6 +1901,59 @@
                         <button type="button" class="btn btn-sm btn-outline-danger" id="btn_delete_finance">🗑️ Видалити</button>
                         <button type="submit" class="btn btn-sm btn-brand fw-bold px-4">Зберегти зміни</button>
                     </div>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+
+<!-- МОДАЛЬНЕ ВІКНО: ПЕРЕНЕСЕННЯ ПЛАНУ НА 2027 РІК -->
+<div class="modal fade" id="copyFinanceYearModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-success text-white py-2.5">
+                <h6 class="modal-title fw-bold">📋 Перенести річний план на наступний рік</h6>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form action="/copy_finance_plan_year" method="POST">
+                <div class="modal-body p-3 bg-light-subtle" style="font-size: 0.86rem;">
+                    <p class="small text-muted mb-2">
+                        Автоматично створить планові рядки для клієнтів на обраний рік (фактичні оплати будуть <code>0 €</code>, вже існуючі рядки в цільовому році не перезапишуться).
+                    </p>
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label class="form-label mb-0 fw-bold small">З якого року копіювати:</label>
+                            <select name="source_year" class="form-select form-select-sm fw-bold">
+                                <option value="2026" selected>2026</option>
+                                <option value="2027">2027</option>
+                            </select>
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label mb-0 fw-bold small text-primary">На який рік створити:</label>
+                            <select name="target_year" class="form-select form-select-sm fw-bold border-primary text-primary">
+                                <option value="2027" selected>🚀 2027</option>
+                                <option value="2028">2028</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label class="form-label mb-0 fw-bold small">База для розрахунку:</label>
+                            <select name="base_field" class="form-select form-select-sm">
+                                <option value="planned" selected>План попереднього року</option>
+                                <option value="actual">Факт попереднього року</option>
+                            </select>
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label mb-0 fw-bold small">Приріст плану (%):</label>
+                            <input type="number" step="1" name="growth_pct" class="form-control form-control-sm fw-bold text-success text-center" value="20" placeholder="Напр: 20">
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light py-2">
+                    <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Скасувати</button>
+                    <button type="submit" class="btn btn-sm btn-success fw-bold px-4">🚀 Створити план</button>
                 </div>
             </form>
         </div>
@@ -2239,6 +2544,8 @@ const busyDates = JSON.parse({{ json_busy_dates | tojson | safe }});
 const allTasksList = JSON.parse({{ json_tasks | tojson | safe }});
 const abcSalesData = JSON.parse({{ json_abc_sales | tojson | safe }});
 const abcClientsBase = JSON.parse({{ json_abc_clients | tojson | safe }});
+const lostDemandReportData = JSON.parse({{ json_lost_demand_report | tojson | safe }});
+const invoicesReportData = JSON.parse({{ json_invoices_report | tojson | safe }});
 let currentAbcMode = localStorage.getItem('crm_abc_mode') || 'auto';
 let currentYear = new Date().getFullYear();
 let currentMonth = new Date().getMonth();
@@ -2716,11 +3023,13 @@ document.addEventListener('DOMContentLoaded', function() {
             const planId = this.getAttribute('data-id');
             const clientName = this.getAttribute('data-client');
             const planned = this.getAttribute('data-planned');
+            const planYear = this.getAttribute('data-year') || '2026';
             const month = this.getAttribute('data-month');
             const actual = this.getAttribute('data-actual');
             const date = this.getAttribute('data-date');
 
             document.getElementById('edit_finance_client_name').innerText = clientName;
+            if (document.getElementById('edit_plan_year')) document.getElementById('edit_plan_year').value = planYear;
             document.getElementById('edit_planned_amount').value = planned;
             document.getElementById('edit_month_name').value = month;
             document.getElementById('edit_actual_amount').value = actual;
@@ -2812,6 +3121,7 @@ function updateAbcCountryDropdownText(selectedList) {
 }
 
 function resetAbcFilters() {
+    if (document.getElementById('abc-year')) document.getElementById('abc-year').value = '';
     if (document.getElementById('abc-month')) document.getElementById('abc-month').value = '';
     if (document.getElementById('abc-channel')) document.getElementById('abc-channel').value = '';
     document.querySelectorAll('.abc-country-cb').forEach(cb => cb.checked = false);
@@ -2984,6 +3294,7 @@ function promptClientDeals(clientId, currentVal, autoVal) {
 
 function renderAbcAnalysis() {
     const metric = document.getElementById('abc-metric')?.value || 'actual';
+    const yearFilter = document.getElementById('abc-year')?.value || '';
     const monthFilter = document.getElementById('abc-month')?.value || '';
     const channelFilter = (document.getElementById('abc-channel')?.value || '').toLowerCase().trim();
     const selectedAbcCountries = getSelectedAbcCountries();
@@ -3008,6 +3319,7 @@ function renderAbcAnalysis() {
     const usePlannedAmount = (metric === 'planned');
 
     abcSalesData.forEach(s => {
+        if (yearFilter && String(s.plan_year || 2026) !== String(yearFilter)) return;
         if (monthFilter && s.month_name !== monthFilter) return;
         const val = usePlannedAmount ? (parseFloat(s.planned_amount) || 0) : (parseFloat(s.actual_amount) || 0);
         if (val > 0) {
@@ -3304,6 +3616,7 @@ function exportAbcExcel() {
     const params = new URLSearchParams({
         mode: currentAbcMode,
         metric: document.getElementById('abc-metric')?.value || 'actual',
+        year: document.getElementById('abc-year')?.value || '',
         month: document.getElementById('abc-month')?.value || '',
         channel: document.getElementById('abc-channel')?.value || '',
         countries: selectedCountries.join(','),
@@ -3523,20 +3836,355 @@ function resetLostDemandFilters() {
 function switchDemandSubTab(tab) {
     const journalPane = document.getElementById('demand-subtab-journal');
     const top10Pane = document.getElementById('demand-subtab-top10');
+    const reportsPane = document.getElementById('demand-subtab-reports');
     const btnJournal = document.getElementById('btn-demand-sub-journal');
     const btnTop10 = document.getElementById('btn-demand-sub-top10');
+    const btnReports = document.getElementById('btn-demand-sub-reports');
 
-    if (tab === 'top10') {
-        if (journalPane) journalPane.style.display = 'none';
-        if (top10Pane) top10Pane.style.display = 'block';
-        if (btnJournal) btnJournal.className = 'btn btn-sm btn-outline-light fw-semibold px-3 py-1';
-        if (btnTop10) btnTop10.className = 'btn btn-sm btn-danger text-white fw-bold px-3 py-1 shadow-xs';
-    } else {
-        if (journalPane) journalPane.style.display = 'block';
-        if (top10Pane) top10Pane.style.display = 'none';
-        if (btnJournal) btnJournal.className = 'btn btn-sm btn-light text-dark fw-bold px-3 py-1 shadow-xs';
-        if (btnTop10) btnTop10.className = 'btn btn-sm btn-outline-light fw-semibold px-3 py-1';
+    if (journalPane) journalPane.style.display = (tab === 'journal') ? 'block' : 'none';
+    if (top10Pane) top10Pane.style.display = (tab === 'top10') ? 'block' : 'none';
+    if (reportsPane) reportsPane.style.display = (tab === 'reports') ? 'block' : 'none';
+
+    if (btnJournal) btnJournal.className = (tab === 'journal') ? 'btn btn-sm btn-light text-dark fw-bold px-3 py-1 shadow-xs' : 'btn btn-sm btn-outline-light fw-semibold px-3 py-1';
+    if (btnTop10) btnTop10.className = (tab === 'top10') ? 'btn btn-sm btn-danger text-white fw-bold px-3 py-1 shadow-xs' : 'btn btn-sm btn-outline-light fw-semibold px-3 py-1';
+    if (btnReports) btnReports.className = (tab === 'reports') ? 'btn btn-sm btn-warning text-dark fw-bold px-3 py-1 shadow-xs' : 'btn btn-sm btn-outline-warning fw-semibold px-3 py-1';
+
+    if (tab === 'reports') {
+        renderDemandReports();
     }
+}
+
+let repCharts = { monthly: null, countries: null, groups: null, clients: null };
+let currentReportTableTab = 'groups';
+
+function normReportBrand(titleStr) {
+    const s = String(titleStr || '').trim();
+    const low = s.toLowerCase();
+    const map = [
+        ['vaderstad', 'Vaderstad'], ['väderstad', 'Vaderstad'],
+        ['horsch', 'Horsch'], ['pottinger', 'Pottinger'], ['pöttinger', 'Pottinger'],
+        ['gaspardo', 'Gaspardo'], ['kverneland', 'Kverneland'], ['bednar', 'Bednar']
+    ];
+    for (const [k, v] of map) {
+        if (low.includes(k)) return v;
+    }
+    return s || 'Не вказано';
+}
+
+function setReportPeriod(preset) {
+    const fromEl = document.getElementById('rep-date-from');
+    const toEl = document.getElementById('rep-date-to');
+    if (!fromEl || !toEl) return;
+    const now = new Date();
+    const fmtDate = d => d.toISOString().split('T')[0];
+    if (preset === 'all') {
+        fromEl.value = ''; toEl.value = '';
+    } else if (preset === '2026') {
+        fromEl.value = '2026-01-01'; toEl.value = '2026-12-31';
+    } else if (preset === '2027') {
+        fromEl.value = '2027-01-01'; toEl.value = '2027-12-31';
+    } else if (preset === '30d') {
+        const d30 = new Date(now); d30.setDate(d30.getDate() - 30);
+        fromEl.value = fmtDate(d30); toEl.value = fmtDate(now);
+    } else if (preset === 'month') {
+        const first = new Date(now.getFullYear(), now.getMonth(), 1);
+        fromEl.value = fmtDate(first); toEl.value = fmtDate(now);
+    }
+    renderDemandReports();
+}
+
+function resetDemandReportFilters() {
+    ['rep-date-from', 'rep-date-to', 'rep-catalog', 'rep-warehouse', 'rep-part-group', 'rep-country', 'rep-client', 'rep-brand', 'rep-manufacturer'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    });
+    renderDemandReports();
+}
+
+function switchReportTable(tabName) {
+    currentReportTableTab = tabName;
+    ['groups', 'clients', 'countries', 'brands', 'months', 'invoices'].forEach(t => {
+        const b = document.getElementById('btn-reptbl-' + t);
+        if (b) {
+            b.className = (t === tabName) ? 'btn btn-light text-dark fw-bold py-0.5 px-2' : 'btn btn-outline-light py-0.5 px-2';
+        }
+    });
+    renderDemandReports();
+}
+
+function getFilteredReportDatasets() {
+    const dateFrom = document.getElementById('rep-date-from')?.value || '';
+    const dateTo = document.getElementById('rep-date-to')?.value || '';
+    const cat = document.getElementById('rep-catalog')?.value || '';
+    const wh = document.getElementById('rep-warehouse')?.value || '';
+    const pg = document.getElementById('rep-part-group')?.value || '';
+    const country = (document.getElementById('rep-country')?.value || '').toLowerCase();
+    const clientId = document.getElementById('rep-client')?.value || '';
+    const brand = (document.getElementById('rep-brand')?.value || '').toLowerCase();
+    const mfr = document.getElementById('rep-manufacturer')?.value || '';
+
+    const ldFiltered = lostDemandReportData.filter(x => {
+        if (dateFrom && (x.date || '') < dateFrom) return false;
+        if (dateTo && (x.date || '') > dateTo) return false;
+        if (cat && x.in_mayer_catalog !== cat) return false;
+        if (wh && (x.in_mayer_catalog !== 'Так' || x.warehouse_ukraine !== wh)) return false;
+        if (pg) {
+            if (pg === '__none__' && (x.part_group || '') !== '') return false;
+            else if (pg !== '__none__' && (x.part_group || '') !== pg) return false;
+        }
+        if (country && (x.country || '').toLowerCase() !== country) return false;
+        if (clientId && String(x.client_id || '') !== String(clientId)) return false;
+        if (brand && normReportBrand(x.title).toLowerCase() !== brand) return false;
+        if (mfr) {
+            if (mfr === '__none__' && (x.manufacturer_type || '') !== '') return false;
+            else if (mfr !== '__none__' && (x.manufacturer_type || '') !== mfr) return false;
+        }
+        return true;
+    });
+
+    const invFiltered = invoicesReportData.filter(inv => {
+        const dt = (inv.invoice_date || '').slice(0, 10);
+        if (dateFrom && dt < dateFrom) return false;
+        if (dateTo && dt > dateTo) return false;
+        if (country && (inv.country || '').toLowerCase() !== country) return false;
+        if (clientId && String(inv.client_id || '') !== String(clientId)) return false;
+        return true;
+    });
+
+    return { ldFiltered, invFiltered };
+}
+
+function renderDemandReports() {
+    const { ldFiltered, invFiltered } = getFilteredReportDatasets();
+    const fmt = v => (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    const totalLost = ldFiltered.reduce((s, x) => s + (x.lost_value || 0), 0);
+    const totalQty = ldFiltered.reduce((s, x) => s + (x.quantity || 0), 0);
+    const inCatVal = ldFiltered.filter(x => x.in_mayer_catalog === 'Так').reduce((s, x) => s + (x.lost_value || 0), 0);
+    const notCatVal = totalLost - inCatVal;
+
+    const totalSales = invFiltered.reduce((s, x) => s + (x.total_amount || 0), 0);
+    const totalGoods = invFiltered.reduce((s, x) => s + (x.goods_amount || 0), 0);
+    const totalDemand = totalLost + totalSales;
+    const lossShare = totalDemand > 0 ? (totalLost / totalDemand * 100) : 0;
+
+    const setT = (id, t) => { const e = document.getElementById(id); if (e) e.innerText = t; };
+    setT('rep-kpi-lost', `${fmt(totalLost)} €`);
+    setT('rep-kpi-lost-meta', `${ldFiltered.length} запитів · ${totalQty} шт.`);
+    setT('rep-kpi-sales', `${fmt(totalSales)} €`);
+    setT('rep-kpi-sales-meta', `${invFiltered.length} інвойсів (товари: ${fmt(totalGoods)} €)`);
+    setT('rep-kpi-total-demand', `${fmt(totalDemand)} €`);
+    setT('rep-kpi-loss-ratio', `Частка втрат: ${lossShare.toFixed(1)}% · Реалізовано: ${(totalDemand > 0 ? (100 - lossShare) : 0).toFixed(1)}%`);
+    setT('rep-kpi-cat-split', `✅ ${fmt(inCatVal)} € / ❌ ${fmt(notCatVal)} €`);
+    const inPct = totalLost > 0 ? (inCatVal / totalLost * 100).toFixed(1) : '0.0';
+    const outPct = totalLost > 0 ? (notCatVal / totalLost * 100).toFixed(1) : '0.0';
+    setT('rep-kpi-cat-pct', `Склад (Так): ${inPct}% · Розширення (Ні): ${outPct}%`);
+
+    // Aggregations
+    const byMonth = {};
+    ldFiltered.forEach(x => {
+        const m = (x.date && x.date.length >= 7) ? x.date.slice(0, 7) : 'Невідомо';
+        if (!byMonth[m]) byMonth[m] = { invCnt: 0, sales: 0, ldCnt: 0, qty: 0, lost: 0 };
+        byMonth[m].ldCnt++; byMonth[m].qty += x.quantity || 0; byMonth[m].lost += x.lost_value || 0;
+    });
+    invFiltered.forEach(inv => {
+        const m = (inv.invoice_date && inv.invoice_date.length >= 7) ? inv.invoice_date.slice(0, 7) : 'Невідомо';
+        if (!byMonth[m]) byMonth[m] = { invCnt: 0, sales: 0, ldCnt: 0, qty: 0, lost: 0 };
+        byMonth[m].invCnt++; byMonth[m].sales += inv.total_amount || 0;
+    });
+    const sortedMonths = Object.keys(byMonth).sort();
+
+    const byGroup = {};
+    ldFiltered.forEach(x => {
+        const g = x.part_group || 'Не вказано';
+        if (!byGroup[g]) byGroup[g] = { cnt: 0, qty: 0, lost: 0, inCat: 0, notCat: 0 };
+        byGroup[g].cnt++; byGroup[g].qty += x.quantity || 0; byGroup[g].lost += x.lost_value || 0;
+        if (x.in_mayer_catalog === 'Так') byGroup[g].inCat += x.lost_value || 0;
+        else byGroup[g].notCat += x.lost_value || 0;
+    });
+    const sortedGroups = Object.entries(byGroup).sort((a, b) => b[1].lost - a[1].lost);
+
+    const byCountry = {};
+    ldFiltered.forEach(x => {
+        const c = x.country || 'Не вказано';
+        if (!byCountry[c]) byCountry[c] = { invCnt: 0, sales: 0, ldCnt: 0, qty: 0, lost: 0 };
+        byCountry[c].ldCnt++; byCountry[c].qty += x.quantity || 0; byCountry[c].lost += x.lost_value || 0;
+    });
+    invFiltered.forEach(inv => {
+        const c = inv.country || 'Не вказано';
+        if (!byCountry[c]) byCountry[c] = { invCnt: 0, sales: 0, ldCnt: 0, qty: 0, lost: 0 };
+        byCountry[c].invCnt++; byCountry[c].sales += inv.total_amount || 0;
+    });
+    const sortedCountries = Object.entries(byCountry).sort((a, b) => b[1].lost - a[1].lost || b[1].sales - a[1].sales);
+
+    const byClient = {};
+    ldFiltered.forEach(x => {
+        const k = x.client_name || 'Без клієнта';
+        if (!byClient[k]) byClient[k] = { id: x.client_id, country: x.country || 'Не вказано', invCnt: 0, sales: 0, ldCnt: 0, lost: 0 };
+        byClient[k].ldCnt++; byClient[k].lost += x.lost_value || 0;
+    });
+    invFiltered.forEach(inv => {
+        const k = inv.client_name || 'Без клієнта';
+        if (!byClient[k]) byClient[k] = { id: inv.client_id, country: inv.country || 'Не вказано', invCnt: 0, sales: 0, ldCnt: 0, lost: 0 };
+        byClient[k].invCnt++; byClient[k].sales += inv.total_amount || 0;
+    });
+    const sortedClients = Object.entries(byClient).sort((a, b) => (b[1].lost + b[1].sales) - (a[1].lost + a[1].sales));
+
+    const byBrand = {};
+    ldFiltered.forEach(x => {
+        const b = normReportBrand(x.title);
+        if (!byBrand[b]) byBrand[b] = { cnt: 0, qty: 0, lost: 0, inCat: 0, notCat: 0 };
+        byBrand[b].cnt++; byBrand[b].qty += x.quantity || 0; byBrand[b].lost += x.lost_value || 0;
+        if (x.in_mayer_catalog === 'Так') byBrand[b].inCat += x.lost_value || 0;
+        else byBrand[b].notCat += x.lost_value || 0;
+    });
+    const sortedBrands = Object.entries(byBrand).sort((a, b) => b[1].lost - a[1].lost);
+
+    // Render Chart.js diagrams
+    if (typeof Chart !== 'undefined') {
+        const destroyIf = key => { if (repCharts[key]) { repCharts[key].destroy(); repCharts[key] = null; } };
+
+        destroyIf('monthly');
+        const ctxM = document.getElementById('repChartMonthly');
+        if (ctxM) {
+            repCharts.monthly = new Chart(ctxM, {
+                type: 'bar',
+                data: {
+                    labels: sortedMonths,
+                    datasets: [
+                        { label: 'Продажі (Інвойси, €)', data: sortedMonths.map(m => +byMonth[m].sales.toFixed(2)), backgroundColor: 'rgba(22, 163, 74, 0.82)', borderRadius: 4 },
+                        { label: 'Упущена вигода (€)', data: sortedMonths.map(m => +byMonth[m].lost.toFixed(2)), backgroundColor: 'rgba(220, 38, 38, 0.82)', borderRadius: 4 }
+                    ]
+                },
+                options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'top' } }, scales: { y: { beginAtZero: true } } }
+            });
+        }
+
+        destroyIf('countries');
+        const ctxC = document.getElementById('repChartCountries');
+        if (ctxC) {
+            const topCountries = sortedCountries.filter(c => c[1].lost > 0).slice(0, 8);
+            const palette = ['#dc2626', '#2563eb', '#16a34a', '#d97706', '#7c3aed', '#0891b2', '#db2777', '#475569'];
+            repCharts.countries = new Chart(ctxC, {
+                type: 'doughnut',
+                data: {
+                    labels: topCountries.map(c => c[0]),
+                    datasets: [{ data: topCountries.map(c => +c[1].lost.toFixed(2)), backgroundColor: palette }]
+                },
+                options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'right', labels: { boxWidth: 12, font: { size: 11 } } } } }
+            });
+        }
+
+        destroyIf('groups');
+        const ctxG = document.getElementById('repChartGroups');
+        if (ctxG) {
+            const shortLbl = s => s.length > 30 ? s.slice(0, 29) + '…' : s;
+            repCharts.groups = new Chart(ctxG, {
+                type: 'bar',
+                data: {
+                    labels: sortedGroups.map(g => shortLbl(g[0])),
+                    datasets: [
+                        { label: 'Є в MAYER (€)', data: sortedGroups.map(g => +g[1].inCat.toFixed(2)), backgroundColor: 'rgba(22, 163, 74, 0.82)' },
+                        { label: 'Немає в MAYER (€)', data: sortedGroups.map(g => +g[1].notCat.toFixed(2)), backgroundColor: 'rgba(245, 158, 11, 0.88)' }
+                    ]
+                },
+                options: {
+                    indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+                    plugins: { legend: { position: 'top' } },
+                    scales: { x: { stacked: true, beginAtZero: true }, y: { stacked: true, ticks: { font: { size: 10 } } } }
+                }
+            });
+        }
+
+        destroyIf('clients');
+        const ctxCl = document.getElementById('repChartClients');
+        if (ctxCl) {
+            const top10Cli = sortedClients.slice(0, 10);
+            const shortCli = s => s.length > 22 ? s.slice(0, 21) + '…' : s;
+            repCharts.clients = new Chart(ctxCl, {
+                type: 'bar',
+                data: {
+                    labels: top10Cli.map(c => shortCli(c[0])),
+                    datasets: [
+                        { label: 'Продажі (Інвойси, €)', data: top10Cli.map(c => +c[1].sales.toFixed(2)), backgroundColor: 'rgba(22, 163, 74, 0.85)' },
+                        { label: 'Упущена вигода (€)', data: top10Cli.map(c => +c[1].lost.toFixed(2)), backgroundColor: 'rgba(220, 38, 38, 0.85)' }
+                    ]
+                },
+                options: {
+                    indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+                    plugins: { legend: { position: 'top' } },
+                    scales: { x: { beginAtZero: true }, y: { ticks: { font: { size: 10 } } } }
+                }
+            });
+        }
+    }
+
+    // Render active analytical table
+    const thead = document.getElementById('rep-table-head');
+    const tbody = document.getElementById('rep-table-body');
+    const tfoot = document.getElementById('rep-table-foot');
+    if (!thead || !tbody || !tfoot) return;
+
+    if (currentReportTableTab === 'groups') {
+        thead.innerHTML = '<tr><th>Група запчастин</th><th class="text-center">Запитів</th><th class="text-center">К-сть шт.</th><th class="text-end">Упущена вигода, €</th><th class="text-end">Частка %</th><th class="text-end text-success">Є в MAYER, €</th><th class="text-end text-warning-emphasis">Немає в MAYER, €</th></tr>';
+        tbody.innerHTML = sortedGroups.map(([name, st]) => {
+            const p = totalLost > 0 ? (st.lost / totalLost * 100).toFixed(1) : '0.0';
+            return `<tr><td class="fw-semibold">${escapeHtmlAbc(name)}</td><td class="text-center">${st.cnt}</td><td class="text-center fw-bold text-primary">${st.qty}</td><td class="text-end fw-bold text-danger font-monospace">${fmt(st.lost)} €</td><td class="text-end font-monospace">${p}%</td><td class="text-end font-monospace text-success">${fmt(st.inCat)} €</td><td class="text-end font-monospace">${fmt(st.notCat)} €</td></tr>`;
+        }).join('') || '<tr><td colspan="7" class="text-center text-muted py-3">Немає даних за обраним фільтром.</td></tr>';
+        tfoot.innerHTML = `<tr><td>РАЗОМ</td><td class="text-center">${ldFiltered.length}</td><td class="text-center text-primary">${totalQty}</td><td class="text-end text-danger font-monospace">${fmt(totalLost)} €</td><td class="text-end">100%</td><td class="text-end text-success font-monospace">${fmt(inCatVal)} €</td><td class="text-end font-monospace">${fmt(notCatVal)} €</td></tr>`;
+    } else if (currentReportTableTab === 'clients') {
+        thead.innerHTML = '<tr><th>Клієнт</th><th>Країна</th><th class="text-center">Інвойсів</th><th class="text-end text-success">Продажі (Інвойси), €</th><th class="text-center">Запитів дефіциту</th><th class="text-end text-danger">Упущена вигода, €</th><th class="text-end">Частка втрат %</th></tr>';
+        tbody.innerHTML = sortedClients.map(([name, st]) => {
+            const tot = st.sales + st.lost;
+            const lp = tot > 0 ? (st.lost / tot * 100).toFixed(1) : '0.0';
+            const link = st.id ? `<a href="/client/${st.id}" class="fw-bold text-decoration-none text-dark">🏢 ${escapeHtmlAbc(name)}</a>` : escapeHtmlAbc(name);
+            return `<tr><td>${link}</td><td><span class="badge badge-soft-secondary">${escapeHtmlAbc(st.country)}</span></td><td class="text-center">${st.invCnt}</td><td class="text-end fw-bold text-success font-monospace">${fmt(st.sales)} €</td><td class="text-center">${st.ldCnt}</td><td class="text-end fw-bold text-danger font-monospace">${fmt(st.lost)} €</td><td class="text-end font-monospace">${lp}%</td></tr>`;
+        }).join('') || '<tr><td colspan="7" class="text-center text-muted py-3">Немає даних.</td></tr>';
+        tfoot.innerHTML = `<tr><td colspan="2">РАЗОМ</td><td class="text-center">${invFiltered.length}</td><td class="text-end text-success font-monospace">${fmt(totalSales)} €</td><td class="text-center">${ldFiltered.length}</td><td class="text-end text-danger font-monospace">${fmt(totalLost)} €</td><td class="text-end font-monospace">${lossShare.toFixed(1)}%</td></tr>`;
+    } else if (currentReportTableTab === 'countries') {
+        thead.innerHTML = '<tr><th>Країна</th><th class="text-center">Інвойсів</th><th class="text-end text-success">Продажі (Інвойси), €</th><th class="text-center">Запитів дефіциту</th><th class="text-center">К-сть шт.</th><th class="text-end text-danger">Упущена вигода, €</th><th class="text-end">Частка втрат %</th></tr>';
+        tbody.innerHTML = sortedCountries.map(([name, st]) => {
+            const p = totalLost > 0 ? (st.lost / totalLost * 100).toFixed(1) : '0.0';
+            return `<tr><td class="fw-bold">📍 ${escapeHtmlAbc(name)}</td><td class="text-center">${st.invCnt}</td><td class="text-end fw-bold text-success font-monospace">${fmt(st.sales)} €</td><td class="text-center">${st.ldCnt}</td><td class="text-center text-primary fw-bold">${st.qty}</td><td class="text-end fw-bold text-danger font-monospace">${fmt(st.lost)} €</td><td class="text-end font-monospace">${p}%</td></tr>`;
+        }).join('') || '<tr><td colspan="7" class="text-center text-muted py-3">Немає даних.</td></tr>';
+        tfoot.innerHTML = `<tr><td>РАЗОМ</td><td class="text-center">${invFiltered.length}</td><td class="text-end text-success font-monospace">${fmt(totalSales)} €</td><td class="text-center">${ldFiltered.length}</td><td class="text-center text-primary">${totalQty}</td><td class="text-end text-danger font-monospace">${fmt(totalLost)} €</td><td class="text-end">100%</td></tr>`;
+    } else if (currentReportTableTab === 'brands') {
+        thead.innerHTML = '<tr><th>Бренд техніки</th><th class="text-center">Запитів</th><th class="text-center">К-сть шт.</th><th class="text-end text-danger">Упущена вигода, €</th><th class="text-end">Частка %</th><th class="text-end text-success">Є в MAYER, €</th><th class="text-end">Немає в MAYER, €</th></tr>';
+        tbody.innerHTML = sortedBrands.map(([name, st]) => {
+            const p = totalLost > 0 ? (st.lost / totalLost * 100).toFixed(1) : '0.0';
+            return `<tr><td class="fw-bold">🚜 ${escapeHtmlAbc(name)}</td><td class="text-center">${st.cnt}</td><td class="text-center text-primary fw-bold">${st.qty}</td><td class="text-end fw-bold text-danger font-monospace">${fmt(st.lost)} €</td><td class="text-end font-monospace">${p}%</td><td class="text-end text-success font-monospace">${fmt(st.inCat)} €</td><td class="text-end font-monospace">${fmt(st.notCat)} €</td></tr>`;
+        }).join('') || '<tr><td colspan="7" class="text-center text-muted py-3">Немає даних.</td></tr>';
+        tfoot.innerHTML = `<tr><td>РАЗОМ</td><td class="text-center">${ldFiltered.length}</td><td class="text-center text-primary">${totalQty}</td><td class="text-end text-danger font-monospace">${fmt(totalLost)} €</td><td class="text-end">100%</td><td class="text-end text-success font-monospace">${fmt(inCatVal)} €</td><td class="text-end font-monospace">${fmt(notCatVal)} €</td></tr>`;
+    } else if (currentReportTableTab === 'months') {
+        thead.innerHTML = '<tr><th>Місяць</th><th class="text-center">Інвойсів</th><th class="text-end text-success">Продажі (Інвойси), €</th><th class="text-center">Запитів дефіциту</th><th class="text-center">К-сть шт.</th><th class="text-end text-danger">Упущена вигода, €</th></tr>';
+        tbody.innerHTML = sortedMonths.map(m => {
+            const st = byMonth[m];
+            return `<tr><td class="fw-bold font-monospace">${escapeHtmlAbc(m)}</td><td class="text-center">${st.invCnt}</td><td class="text-end fw-bold text-success font-monospace">${fmt(st.sales)} €</td><td class="text-center">${st.ldCnt}</td><td class="text-center text-primary fw-bold">${st.qty}</td><td class="text-end fw-bold text-danger font-monospace">${fmt(st.lost)} €</td></tr>`;
+        }).join('') || '<tr><td colspan="6" class="text-center text-muted py-3">Немає даних.</td></tr>';
+        tfoot.innerHTML = `<tr><td>РАЗОМ</td><td class="text-center">${invFiltered.length}</td><td class="text-end text-success font-monospace">${fmt(totalSales)} €</td><td class="text-center">${ldFiltered.length}</td><td class="text-center text-primary">${totalQty}</td><td class="text-end text-danger font-monospace">${fmt(totalLost)} €</td></tr>`;
+    } else if (currentReportTableTab === 'invoices') {
+        thead.innerHTML = '<tr><th>Дата</th><th>№ Інвойсу</th><th>Клієнт</th><th>Країна</th><th class="text-center">Позицій</th><th class="text-end">Товари, €</th><th class="text-end">Доставка, €</th><th class="text-end text-success">Разом, €</th></tr>';
+        tbody.innerHTML = invFiltered.map(inv => {
+            return `<tr><td class="font-monospace text-muted">${escapeHtmlAbc(inv.invoice_date)}</td><td class="fw-bold font-monospace">${escapeHtmlAbc(inv.invoice_number)}</td><td><a href="/client/${inv.client_id}" class="fw-semibold text-decoration-none text-dark">🏢 ${escapeHtmlAbc(inv.client_name)}</a></td><td><span class="badge badge-soft-secondary">${escapeHtmlAbc(inv.country)}</span></td><td class="text-center">${inv.items_count}</td><td class="text-end font-monospace">${fmt(inv.goods_amount)} €</td><td class="text-end font-monospace text-muted">${fmt(inv.shipping_amount)} €</td><td class="text-end fw-bold text-success font-monospace">${fmt(inv.total_amount)} €</td></tr>`;
+        }).join('') || '<tr><td colspan="8" class="text-center text-muted py-3">Інвойси за цей період ще не завантажені. Завантажте PDF-інвойси у картці клієнта.</td></tr>';
+        const shipSum = invFiltered.reduce((s, x) => s + (x.shipping_amount || 0), 0);
+        tfoot.innerHTML = `<tr><td colspan="4">РАЗОМ (${invFiltered.length} інв.)</td><td></td><td class="text-end font-monospace">${fmt(totalGoods)} €</td><td class="text-end font-monospace">${fmt(shipSum)} €</td><td class="text-end text-success font-monospace">${fmt(totalSales)} €</td></tr>`;
+    }
+}
+
+function exportDemandReportExcel() {
+    const params = new URLSearchParams({
+        date_from: document.getElementById('rep-date-from')?.value || '',
+        date_to: document.getElementById('rep-date-to')?.value || '',
+        in_catalog: document.getElementById('rep-catalog')?.value || '',
+        warehouse_ukraine: document.getElementById('rep-warehouse')?.value || '',
+        part_group: document.getElementById('rep-part-group')?.value || '',
+        country: document.getElementById('rep-country')?.value || '',
+        client_id: document.getElementById('rep-client')?.value || '',
+        brand: document.getElementById('rep-brand')?.value || '',
+        manufacturer_type: document.getElementById('rep-manufacturer')?.value || ''
+    });
+    window.location.href = `/export_lost_demand_report_excel?${params.toString()}`;
 }
 
 function filterJournalByArticle(article) {
@@ -3935,7 +4583,7 @@ window.onload = function() {
     renderTasksCalendar();
     const urlParams = new URLSearchParams(window.location.search);
     if(urlParams.get('tab') === 'tasks') { switchWindow('tasks-win'); } 
-    else if(urlParams.get('tab') === 'finance' || urlParams.get('finance_month') !== null) { switchWindow('finance-win'); } 
+    else if(urlParams.get('tab') === 'finance' || urlParams.get('finance_month') !== null || urlParams.get('finance_year') !== null) { switchWindow('finance-win'); } 
     else if(urlParams.get('tab') === 'abc') { switchWindow('abc-win'); } 
     else if(urlParams.get('tab') === 'demand') { switchWindow('demand-win'); } 
     else if(urlParams.get('tab') === 'notepad') { switchWindow('notepad-win'); } 
