@@ -316,8 +316,30 @@ def parse_float_eu(val, default=0.0):
 
 def normalize_oem_article(code):
     s = (code or '').strip().upper()
-    s = re.sub(r'[-_\s]?M$', '', s)
+    s = re.sub(r'\s*\([^)]*\)\s*$', '', s).strip()
+    s = re.sub(r'[-_\s]?MK?$', '', s)
     return s
+
+
+def parse_invoice_date_str(raw_dt):
+    s = (raw_dt or '').strip()
+    if not s:
+        return ''
+    if re.match(r'^\d{4}-\d{2}-\d{2}$', s):
+        return s
+    m_num = re.match(r'^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$', s)
+    if m_num:
+        d, m, y = m_num.group(1).zfill(2), m_num.group(2).zfill(2), m_num.group(3)
+        if len(y) == 2:
+            y = '20' + y
+        return f"{y}-{m}-{d}"
+    s_clean = re.sub(r'(\d+)(?:st|nd|rd|th)\b', r'\1', s, flags=re.IGNORECASE)
+    for fmt in ('%d %b %Y', '%d %B %Y', '%d %b %y', '%d %B %y', '%b %d %Y', '%B %d %Y'):
+        try:
+            return datetime.strptime(s_clean, fmt).strftime('%Y-%m-%d')
+        except Exception:
+            pass
+    return ''
 
 
 def parse_mayer_invoice_pdf_text(layout_text):
@@ -333,34 +355,22 @@ def parse_mayer_invoice_pdf_text(layout_text):
         return result
 
     m_inv = re.search(
-        r'Invoice\s*(?:№|No\.?|#)?\s*:?\s*([A-Za-z0-9/\-]+)\s+(?:dd|dated|from)?\s*(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})',
+        r'(?:Proforma\s+)?Invoice\s*(?:№|No\.?|#)?\s*:?\s*([A-Za-z0-9/\-]+)\s+(?:dd|dated|from)\s+([0-9]{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+\s+\d{2,4}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2})',
         layout_text, re.IGNORECASE
     )
     if m_inv:
         result['invoice_number'] = m_inv.group(1).strip()
-        raw_dt = m_inv.group(2).strip()
-        parts = re.split(r'[./-]', raw_dt)
-        if len(parts) == 3:
-            d, m, y = parts[0].zfill(2), parts[1].zfill(2), parts[2]
-            if len(y) == 2:
-                y = '20' + y
-            result['invoice_date'] = f"{y}-{m}-{d}"
+        result['invoice_date'] = parse_invoice_date_str(m_inv.group(2))
     else:
-        m_num = re.search(r'Invoice\s*(?:№|No\.?|#)\s*:?\s*([A-Za-z0-9/\-]+)', layout_text, re.IGNORECASE)
+        m_num = re.search(r'(?:Proforma\s+)?Invoice\s*(?:№|No\.?|#)\s*:?\s*([A-Za-z0-9/\-]+)', layout_text, re.IGNORECASE)
         if m_num:
             result['invoice_number'] = m_num.group(1).strip()
-        m_dt = re.search(r'(?:Date|dd)\s*:?\s*(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2})', layout_text, re.IGNORECASE)
+        m_dt = re.search(
+            r'(?:Date|dd)\s*:?\s*([0-9]{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+\s+\d{2,4}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2})',
+            layout_text, re.IGNORECASE
+        )
         if m_dt:
-            raw_dt = m_dt.group(1).strip()
-            if re.match(r'^\d{4}-\d{2}-\d{2}$', raw_dt):
-                result['invoice_date'] = raw_dt
-            else:
-                parts = re.split(r'[./-]', raw_dt)
-                if len(parts) == 3:
-                    d, m, y = parts[0].zfill(2), parts[1].zfill(2), parts[2]
-                    if len(y) == 2:
-                        y = '20' + y
-                    result['invoice_date'] = f"{y}-{m}-{d}"
+            result['invoice_date'] = parse_invoice_date_str(m_dt.group(1))
 
     m_buyer = re.search(r'The Buyer\s+([^\n]+)', layout_text, re.IGNORECASE)
     if m_buyer:
@@ -376,13 +386,14 @@ def parse_mayer_invoice_pdf_text(layout_text):
     if m_vat:
         result['vat_pct'] = parse_float_eu(m_vat.group(1))
 
+    num_re = re.compile(r'^\d{1,3}(?:[ \xa0]\d{3})*(?:[.,]\d+)?$|^\d+(?:[.,]\d+)?$')
     lines = layout_text.splitlines()
     in_table = False
     for line in lines:
         if re.search(r'ITEM\s+NO\.?', line, re.IGNORECASE) and re.search(r'DESCRIPTION', line, re.IGNORECASE):
             in_table = True
             continue
-        if in_table and re.search(r'TOTAL\s+(?:VALUES|GROSS|BOXES|AMOUNT)', line, re.IGNORECASE):
+        if in_table and re.search(r'TOTAL\s+(?:VALUES|GROSS|BOXES|AMOUNT)|\bTotal\s{2,}Total\b', line, re.IGNORECASE):
             break
         if not in_table:
             continue
@@ -392,12 +403,15 @@ def parse_mayer_invoice_pdf_text(layout_text):
 
         m_row = re.match(r'^\s*(\d+)\s{2,}(.+)$', line)
         if not m_row:
+            if result['items'] and len(stripped) <= 60 and not re.search(r'\d+[.,]\d{2}$', stripped):
+                if not re.search(r'^(?:ITEM|CODE|DESCRIPTION|TOTAL)', stripped, re.IGNORECASE):
+                    result['items'][-1]['description'] = (result['items'][-1]['description'] + ' ' + stripped).strip()
             continue
 
         item_no = int(m_row.group(1))
         rest = m_row.group(2).strip()
         cols = [c.strip() for c in re.split(r'\s{2,}', rest) if c.strip()]
-        if len(cols) < 4:
+        if len(cols) < 3:
             continue
 
         vat_idx = None
@@ -405,6 +419,13 @@ def parse_mayer_invoice_pdf_text(layout_text):
             if re.match(r'^\d+(?:[.,]\d+)?%$', tok):
                 vat_idx = idx
                 break
+
+        code = ''
+        hs_code = ''
+        description = ''
+        qty = 1.0
+        unit_price = 0.0
+        amount = 0.0
 
         if vat_idx is not None and vat_idx >= 2:
             left_cols = cols[:vat_idx]
@@ -421,12 +442,7 @@ def parse_mayer_invoice_pdf_text(layout_text):
             elif len(right_cols) == 1:
                 amount = parse_float_eu(right_cols[0], 0.0)
                 unit_price = round(amount / qty, 2) if qty > 0 else amount
-            else:
-                unit_price, amount = 0.0, 0.0
 
-            code = ''
-            hs_code = ''
-            description = ''
             if len(pre_qty) >= 3:
                 code = pre_qty[0]
                 hs_code = pre_qty[1]
@@ -439,23 +455,53 @@ def parse_mayer_invoice_pdf_text(layout_text):
                     description = ' '.join(pre_qty)
             elif len(pre_qty) == 1:
                 description = pre_qty[0]
+        else:
+            num_tail = []
+            i = len(cols) - 1
+            while i >= 0 and len(num_tail) < 3 and num_re.match(cols[i]):
+                num_tail.insert(0, cols[i])
+                i -= 1
+            if len(num_tail) < 2:
+                continue
+            pre_nums = cols[:i + 1]
+            if len(num_tail) == 3:
+                qty = parse_float_eu(num_tail[0], 1.0)
+                unit_price = parse_float_eu(num_tail[1], 0.0)
+                amount = parse_float_eu(num_tail[2], 0.0)
+            else:
+                qty = 1.0
+                unit_price = parse_float_eu(num_tail[0], 0.0)
+                amount = parse_float_eu(num_tail[1], 0.0)
 
-            desc_low = description.lower()
-            is_service = (not code) or any(
-                kw in desc_low for kw in ['transport', 'freight', 'delivery', 'shipping', 'forwarding', 'доставк', 'перевезен']
-            )
+            if len(pre_nums) >= 2:
+                code = pre_nums[0]
+                description = ' '.join(pre_nums[1:])
+            elif len(pre_nums) == 1:
+                description = pre_nums[0]
 
-            result['items'].append({
-                'item_no': item_no,
-                'article': code,
-                'oem_article': normalize_oem_article(code),
-                'hs_code': hs_code,
-                'description': description,
-                'quantity': round(qty, 2),
-                'unit_price': round(unit_price, 2),
-                'amount': round(amount, 2),
-                'is_service': is_service
-            })
+        result['items'].append({
+            'item_no': item_no,
+            'article': code,
+            'oem_article': normalize_oem_article(code),
+            'hs_code': hs_code,
+            'description': description,
+            'quantity': round(qty, 2),
+            'unit_price': round(unit_price, 2),
+            'amount': round(amount, 2),
+            'is_service': False
+        })
+
+    # Фінальна перевірка кожної позиції (після склеювання багаторядкових описів):
+    # ігноруємо доставку ("Transportation and Freight Forwarding Services" тощо)
+    service_keywords = (
+        'transportation and freight forwarding', 'freight forwarding', 'transportation',
+        'transport', 'freight', 'forwarding', 'delivery', 'shipping', 'courier',
+        'logistics', 'доставк', 'перевезен', 'транспорт'
+    )
+    for it in result['items']:
+        d_low = (it.get('description') or '').lower()
+        c_low = (it.get('article') or '').strip().lower()
+        it['is_service'] = (not c_low) or any(kw in d_low for kw in service_keywords)
 
     if result['total_amount'] == 0.0 and result['items']:
         result['total_amount'] = round(sum(i['amount'] for i in result['items']), 2)
@@ -515,7 +561,11 @@ Set is_service=true for shipping/transportation/freight/delivery lines."""
             u_price = parse_float_eu(it.get('unit_price'), 0.0)
             amt = parse_float_eu(it.get('amount'), round(qty * u_price, 2))
             is_srv = bool(it.get('is_service')) or (not code) or any(
-                kw in desc.lower() for kw in ['transport', 'freight', 'delivery', 'shipping', 'forwarding']
+                kw in desc.lower() for kw in [
+                    'transportation and freight forwarding', 'freight forwarding', 'transportation',
+                    'transport', 'freight', 'delivery', 'shipping', 'forwarding', 'courier',
+                    'logistics', 'доставк', 'перевезен', 'транспорт'
+                ]
             )
             parsed_items.append({
                 'item_no': int(it.get('item_no') or idx),
@@ -606,6 +656,93 @@ def recalculate_invoice_totals(cursor, invoice_id):
         "UPDATE client_invoices SET goods_amount = %s, shipping_amount = %s, total_amount = %s WHERE id = %s",
         (g_amt, s_amt, t_amt, invoice_id)
     )
+
+
+def extract_year_month_from_date(date_str):
+    s = str(date_str or '').strip()
+    m = re.match(r'^(\d{4})-(\d{2})', s)
+    if m:
+        yr = int(m.group(1))
+        mo = int(m.group(2))
+        if 1 <= mo <= 12:
+            return yr, UKR_MONTHS_LIST[mo - 1]
+    now = datetime.now()
+    return now.year, UKR_MONTHS_LIST[now.month - 1]
+
+
+def sync_client_invoices_to_sales_plans(cursor, client_id, years_to_sync=None):
+    """
+    Синхронізує фактичні продажі клієнта у sales_plans (Річний план) за інвойсами:
+    - Враховує ТІЛЬКИ вартість товарів (goods_amount); доставка ігнорується.
+    - Для кожного року з years_to_sync замінює наявний факт (actual_amount) сумою всіх
+      інвойсів клієнта за відповідний місяць і рік (якщо інвойсів кілька — суми додаються).
+    - Заплановані суми (planned_amount) зберігаються без змін.
+    - Рядки з planned_amount = 0 та actual_amount = 0 видаляються.
+    """
+    cursor.execute(
+        "SELECT invoice_date, COALESCE(goods_amount, 0) FROM client_invoices WHERE client_id = %s",
+        (client_id,)
+    )
+    inv_rows = cursor.fetchall()
+
+    by_year_month = {}
+    for r in inv_rows:
+        inv_date = str(r[0] or '').strip()
+        goods_amt = float(r[1] or 0.0)
+        yr, m_name = extract_year_month_from_date(inv_date)
+        yr_dict = by_year_month.setdefault(yr, {})
+        bucket = yr_dict.setdefault(m_name, {'sum': 0.0, 'max_date': ''})
+        bucket['sum'] = round(bucket['sum'] + goods_amt, 2)
+        if inv_date and inv_date > bucket['max_date']:
+            bucket['max_date'] = inv_date
+
+    target_years = set()
+    if years_to_sync:
+        for y in years_to_sync:
+            if y is not None:
+                target_years.add(int(y))
+    target_years.update(by_year_month.keys())
+
+    for yr in sorted(target_years):
+        # 1. Замінюємо попередній факт за цей рік (зберігаючи planned_amount)
+        cursor.execute(
+            "UPDATE sales_plans SET actual_amount = 0, payment_date = NULL WHERE client_id = %s AND COALESCE(plan_year, 2026) = %s",
+            (client_id, yr)
+        )
+
+        # 2. Записуємо суму товарів (без доставки) по місяцях
+        for m_name, data in by_year_month.get(yr, {}).items():
+            goods_sum = round(data['sum'], 2)
+            latest_dt = data['max_date'] or None
+            if goods_sum <= 0:
+                continue
+
+            cursor.execute(
+                """SELECT id FROM sales_plans
+                   WHERE client_id = %s AND COALESCE(plan_year, 2026) = %s AND month_name = %s
+                   ORDER BY COALESCE(planned_amount, 0) DESC, id ASC LIMIT 1""",
+                (client_id, yr, m_name)
+            )
+            existing = cursor.fetchone()
+            if existing:
+                cursor.execute(
+                    "UPDATE sales_plans SET actual_amount = %s, payment_date = %s WHERE id = %s",
+                    (goods_sum, latest_dt, int(existing[0]))
+                )
+            else:
+                cursor.execute(
+                    """INSERT INTO sales_plans (client_id, planned_amount, month_name, actual_amount, payment_date, plan_year)
+                       VALUES (%s, 0, %s, %s, %s, %s)""",
+                    (client_id, m_name, goods_sum, latest_dt, yr)
+                )
+
+        # 3. Очищуємо порожні рядки (план = 0 і факт = 0)
+        cursor.execute(
+            """DELETE FROM sales_plans
+               WHERE client_id = %s AND COALESCE(plan_year, 2026) = %s
+                 AND COALESCE(planned_amount, 0) = 0 AND COALESCE(actual_amount, 0) = 0""",
+            (client_id, yr)
+        )
 
 
 def style_excel_worksheet(ws, header_fill_hex="1F2937", currency_cols=None, pct_cols=None, int_cols=None, total_row_idx=None):
@@ -3193,6 +3330,7 @@ def upload_client_invoice(client_id):
             oem_group_map[oem_k] = r['part_group']
 
     uploaded_cnt = 0
+    touched_years = set()
     for f in files:
         try:
             pdf_bytes = f.read()
@@ -3210,13 +3348,17 @@ def upload_client_invoice(client_id):
             vat_pct = float(parsed.get('vat_pct') or 0)
             now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
 
+            inv_yr, _ = extract_year_month_from_date(inv_date)
+
             cursor.execute(
-                "SELECT id FROM client_invoices WHERE client_id = %s AND LOWER(invoice_number) = LOWER(%s)",
+                "SELECT id, invoice_date FROM client_invoices WHERE client_id = %s AND LOWER(invoice_number) = LOWER(%s)",
                 (client_id, inv_no)
             )
             ex = cursor.fetchone()
             if ex:
                 if overwrite_existing:
+                    old_yr, _ = extract_year_month_from_date(ex['invoice_date'])
+                    touched_years.add(old_yr)
                     inv_id = int(ex['id'])
                     cursor.execute("DELETE FROM client_invoice_items WHERE invoice_id = %s", (inv_id,))
                     cursor.execute("""
@@ -3254,33 +3396,13 @@ def upload_client_invoice(client_id):
                     bool(item.get('is_service')), p_grp
                 ))
 
-            if add_to_finance and total_amt > 0:
-                try:
-                    dt_obj = datetime.strptime(inv_date, "%Y-%m-%d")
-                    inv_year = dt_obj.year
-                    inv_month = UKR_MONTHS_LIST[dt_obj.month - 1]
-                except Exception:
-                    inv_year = datetime.now().year
-                    inv_month = UKR_MONTHS_LIST[datetime.now().month - 1]
-                cursor.execute(
-                    "SELECT id, actual_amount FROM sales_plans WHERE client_id = %s AND COALESCE(plan_year, 2026) = %s AND month_name = %s ORDER BY id DESC LIMIT 1",
-                    (client_id, inv_year, inv_month)
-                )
-                sp_row = cursor.fetchone()
-                if sp_row:
-                    cursor.execute(
-                        "UPDATE sales_plans SET actual_amount = %s, payment_date = %s WHERE id = %s",
-                        (round(float(sp_row['actual_amount'] or 0) + total_amt, 2), inv_date, int(sp_row['id']))
-                    )
-                else:
-                    cursor.execute(
-                        "INSERT INTO sales_plans (client_id, planned_amount, month_name, actual_amount, payment_date, plan_year) VALUES (%s, 0, %s, %s, %s, %s)",
-                        (client_id, inv_month, total_amt, inv_date, inv_year)
-                    )
-
+            touched_years.add(inv_yr)
             uploaded_cnt += 1
         except Exception as e:
             print(f"❌ Помилка завантаження інвойсу {getattr(f, 'filename', '')}: {e}")
+
+    if add_to_finance and touched_years:
+        sync_client_invoices_to_sales_plans(cursor, client_id, years_to_sync=touched_years)
 
     conn.commit()
     cursor.close()
@@ -3323,6 +3445,8 @@ def add_client_invoice_manual(client_id):
                     description, quantity, unit_price, amount, is_service, part_group
                 ) VALUES (%s, %s, 1, %s, %s, %s, %s, %s, %s, %s, %s)
             """, (inv_id, client_id, article, normalize_oem_article(article), description, qty, unit_price, amount, is_service, part_group))
+        inv_yr, _ = extract_year_month_from_date(inv_date)
+        sync_client_invoices_to_sales_plans(cursor, client_id, years_to_sync={inv_yr})
         conn.commit()
         cursor.close()
         conn.close()
@@ -3359,6 +3483,11 @@ def add_invoice_item(invoice_id):
         ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
     """, (invoice_id, cid, next_no, article, normalize_oem_article(article), description, qty, unit_price, amount, is_service, part_group))
     recalculate_invoice_totals(cursor, invoice_id)
+    cursor.execute("SELECT invoice_date FROM client_invoices WHERE id = %s", (invoice_id,))
+    dt_row = cursor.fetchone()
+    if dt_row and cid:
+        inv_yr, _ = extract_year_month_from_date(dt_row[0])
+        sync_client_invoices_to_sales_plans(cursor, cid, years_to_sync={inv_yr})
     conn.commit()
     cursor.close()
     conn.close()
@@ -3375,8 +3504,13 @@ def delete_invoice_item(item_id):
     row = cursor.fetchone()
     if row:
         inv_id, cid = int(row[0]), int(row[1])
+        cursor.execute("SELECT invoice_date FROM client_invoices WHERE id = %s", (inv_id,))
+        dt_row = cursor.fetchone()
         cursor.execute("DELETE FROM client_invoice_items WHERE id = %s", (item_id,))
         recalculate_invoice_totals(cursor, inv_id)
+        if dt_row:
+            inv_yr, _ = extract_year_month_from_date(dt_row[0])
+            sync_client_invoices_to_sales_plans(cursor, cid, years_to_sync={inv_yr})
         conn.commit()
         client_id = cid
     cursor.close()
@@ -3390,7 +3524,14 @@ def delete_client_invoice(invoice_id):
     client_id = request.form.get('client_id')
     conn = get_db_connection()
     cursor = conn.cursor()
+    cursor.execute("SELECT client_id, invoice_date FROM client_invoices WHERE id = %s", (invoice_id,))
+    inv_row = cursor.fetchone()
     cursor.execute("DELETE FROM client_invoices WHERE id = %s", (invoice_id,))
+    if inv_row:
+        cid = int(inv_row[0])
+        inv_yr, _ = extract_year_month_from_date(inv_row[1])
+        sync_client_invoices_to_sales_plans(cursor, cid, years_to_sync={inv_yr})
+        client_id = cid
     conn.commit()
     cursor.close()
     conn.close()
@@ -3514,7 +3655,8 @@ def export_lost_demand_report_excel():
         })
 
     total_lost = round(sum(x['lost_value'] for x in ld_items), 2)
-    total_sales = round(sum(x['total_amount'] for x in inv_items), 2)
+    total_sales = round(sum(x['goods_amount'] for x in inv_items), 2)
+    total_shipping_ignored = round(sum(x['shipping_amount'] for x in inv_items), 2)
     total_demand = round(total_lost + total_sales, 2)
     lost_share = round(total_lost / total_demand * 100.0, 1) if total_demand > 0 else 0.0
 
@@ -3529,7 +3671,7 @@ def export_lost_demand_report_excel():
         period_lbl = f"{date_from or 'початок'} — {date_to or 'сьогодні'}"
         ws0.append(['Період звіту', period_lbl, f"Країна: {country_f or 'усі'} | Група: {part_group_f or 'усі'}"])
         ws0.append(['Упущена вигода, EUR', total_lost, f"Записів: {len(ld_items)} · {sum(x['quantity'] for x in ld_items)} шт."])
-        ws0.append(['Продажі за інвойсами, EUR', total_sales, f"Інвойсів: {len(inv_items)}"])
+        ws0.append(['Продажі за інвойсами (без доставки), EUR', total_sales, f"Інвойсів: {len(inv_items)} · доставка {total_shipping_ignored:,.2f} EUR ігнор."])
         ws0.append(['Загальний потенційний попит, EUR', total_demand, 'Продажі + Упущена вигода'])
         ws0.append(['Частка упущеної вигоди, %', lost_share, 'Від загального потенційного попиту'])
         in_cat_val = round(sum(x['lost_value'] for x in ld_items if x['in_mayer_catalog'] == 'Так'), 2)
@@ -3566,7 +3708,7 @@ def export_lost_demand_report_excel():
             k = inv['client_name']
             cli_map.setdefault(k, {'country': inv['country'], 'inv_cnt': 0, 'sales': 0.0, 'ld_cnt': 0, 'lost': 0.0})
             cli_map[k]['inv_cnt'] += 1
-            cli_map[k]['sales'] = round(cli_map[k]['sales'] + inv['total_amount'], 2)
+            cli_map[k]['sales'] = round(cli_map[k]['sales'] + inv['goods_amount'], 2)
         for cname, st in sorted(cli_map.items(), key=lambda kv: (-(kv[1]['lost'] + kv[1]['sales']), kv[0])):
             tot_c = st['sales'] + st['lost']
             ws2.append([cname, st['country'], st['inv_cnt'], st['sales'], st['ld_cnt'], st['lost'], round(st['lost'] / tot_c * 100, 1) if tot_c > 0 else 0.0])
@@ -3586,7 +3728,7 @@ def export_lost_demand_report_excel():
             k = inv['country']
             ctry_map.setdefault(k, {'inv_cnt': 0, 'sales': 0.0, 'ld_cnt': 0, 'qty': 0, 'lost': 0.0})
             ctry_map[k]['inv_cnt'] += 1
-            ctry_map[k]['sales'] = round(ctry_map[k]['sales'] + inv['total_amount'], 2)
+            ctry_map[k]['sales'] = round(ctry_map[k]['sales'] + inv['goods_amount'], 2)
         for cntry, st in sorted(ctry_map.items(), key=lambda kv: (-kv[1]['lost'], -kv[1]['sales'])):
             ws3.append([cntry, st['inv_cnt'], st['sales'], st['ld_cnt'], st['qty'], st['lost'], round(st['lost'] / total_lost * 100, 1) if total_lost else 0.0])
         ws3.append(['РАЗОМ', len(inv_items), total_sales, len(ld_items), sum(x['quantity'] for x in ld_items), total_lost, 100.0 if total_lost else 0.0])
@@ -3621,18 +3763,18 @@ def export_lost_demand_report_excel():
             k = inv['month']
             m_map.setdefault(k, {'inv_cnt': 0, 'sales': 0.0, 'ld_cnt': 0, 'qty': 0, 'lost': 0.0})
             m_map[k]['inv_cnt'] += 1
-            m_map[k]['sales'] = round(m_map[k]['sales'] + inv['total_amount'], 2)
+            m_map[k]['sales'] = round(m_map[k]['sales'] + inv['goods_amount'], 2)
         for m_k, st in sorted(m_map.items()):
             ws5.append([m_k, st['inv_cnt'], st['sales'], st['ld_cnt'], st['qty'], st['lost']])
         ws5.append(['РАЗОМ', len(inv_items), total_sales, len(ld_items), sum(x['quantity'] for x in ld_items), total_lost])
         style_excel_worksheet(ws5, header_fill_hex="0F766E", currency_cols={3, 6}, int_cols={2, 4, 5}, total_row_idx=len(m_map) + 2)
 
         ws6 = wb.create_sheet(title='Інвойси')
-        ws6.append(['Дата', '№ Інвойсу', 'Клієнт', 'Країна', 'Товари, EUR', 'Доставка, EUR', 'Разом, EUR', 'Примітка'])
+        ws6.append(['Дата', '№ Інвойсу', 'Клієнт', 'Країна', 'Товари (у продажі), EUR', 'Доставка (ігнор.), EUR', 'Разом у PDF, EUR', 'Примітка'])
         for inv in inv_items:
             ws6.append([inv['date'], inv['invoice_number'], inv['client_name'], inv['country'], inv['goods_amount'], inv['shipping_amount'], inv['total_amount'], inv['note']])
         if inv_items:
-            ws6.append(['РАЗОМ', f"Інвойсів: {len(inv_items)}", '', '', round(sum(i['goods_amount'] for i in inv_items), 2), round(sum(i['shipping_amount'] for i in inv_items), 2), total_sales, ''])
+            ws6.append(['РАЗОМ', f"Інвойсів: {len(inv_items)}", '', '', total_sales, total_shipping_ignored, round(sum(i['total_amount'] for i in inv_items), 2), ''])
         style_excel_worksheet(ws6, header_fill_hex="166534", currency_cols={5, 6, 7}, total_row_idx=(len(inv_items) + 2 if inv_items else None))
 
     output.seek(0)
@@ -3697,7 +3839,10 @@ def client_detail(client_id):
     
     cursor.execute("SELECT COUNT(*), COALESCE(SUM(actual_amount), 0) FROM sales_plans WHERE client_id = %s AND actual_amount > 0", (client_id,))
     deal_stats_row = cursor.fetchone()
-    auto_deal_count = int(deal_stats_row[0]) if deal_stats_row else 0
+    sp_deal_count = int(deal_stats_row[0]) if deal_stats_row else 0
+    cursor.execute("SELECT COUNT(*) FROM client_invoices WHERE client_id = %s AND COALESCE(goods_amount, 0) > 0", (client_id,))
+    inv_deal_count = int(cursor.fetchone()[0] or 0)
+    auto_deal_count = inv_deal_count if inv_deal_count > 0 else sp_deal_count
     raw_cd_manual_deals = client.get('manual_deals_count')
     if raw_cd_manual_deals is not None and str(raw_cd_manual_deals).strip() != '':
         deal_count = int(raw_cd_manual_deals)
@@ -3774,6 +3919,7 @@ def client_detail(client_id):
     client_invoices = []
     invoices_total_sum = 0.0
     invoices_goods_sum = 0.0
+    invoices_shipping_sum = 0.0
     for inv in raw_invoices:
         inv_d = dict(inv)
         t_a = round(float(inv_d.get('total_amount') or 0), 2)
@@ -3785,6 +3931,7 @@ def client_detail(client_id):
         inv_d['items'] = items_by_inv.get(int(inv_d['id']), [])
         invoices_total_sum = round(invoices_total_sum + t_a, 2)
         invoices_goods_sum = round(invoices_goods_sum + g_a, 2)
+        invoices_shipping_sum = round(invoices_shipping_sum + s_a, 2)
         client_invoices.append(inv_d)
 
     client_lost_total = round(sum(float(x.get('lost_value') or 0) for x in client_lost_demand), 2)
@@ -3802,6 +3949,7 @@ def client_detail(client_id):
         client_invoices=client_invoices,
         invoices_total_sum=invoices_total_sum,
         invoices_goods_sum=invoices_goods_sum,
+        invoices_shipping_sum=invoices_shipping_sum,
         client_lost_total=client_lost_total,
         part_groups_presets=LOST_DEMAND_PART_GROUPS,
         json_events_by_date=json_events_by_date,
