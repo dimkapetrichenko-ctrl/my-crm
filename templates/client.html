@@ -547,6 +547,174 @@
             </div>
         </div>
 
+        <!-- БЛОК ІНВОЙСІВ КЛІЄНТА (PDF / ВРУЧНУ) + ПОРІВНЯННЯ З УПУЩЕНИМ ПОПИТОМ -->
+        <div class="card shadow-sm mb-3 border-primary">
+            <div class="card-header bg-primary text-white py-1.5 fw-bold d-flex justify-content-between align-items-center flex-wrap gap-1">
+                <span>🧾 Інвойси клієнта (Фактичні продажі · {{ client_invoices|length }})</span>
+                <div class="d-flex align-items-center gap-1.5">
+                    <span class="badge bg-white text-primary font-monospace">Продано: {{ "{:,.2f}".format(invoices_total_sum or 0) }} €</span>
+                    <button type="button" class="btn btn-xs btn-light text-dark fw-bold py-0 px-2" data-bs-toggle="collapse" data-bs-target="#manualInvoiceFormCollapse">
+                        ➕ Вручну
+                    </button>
+                </div>
+            </div>
+            <div class="card-body p-2.5 bg-light" style="font-size: 0.84rem;">
+                {% if request.args.get('inv_uploaded') %}
+                <div class="alert alert-success alert-dismissible fade show py-1.5 px-2.5 mb-2 small" role="alert">
+                    ✅ Успішно завантажено та розпізнано інвойсів: <strong>{{ request.args.get('inv_uploaded') }}</strong>
+                    <button type="button" class="btn-close py-1.5" data-bs-dismiss="alert" aria-label="Close"></button>
+                </div>
+                {% endif %}
+
+                <!-- Порівняння продажів по інвойсах з упущеним попитом цього клієнта -->
+                {% set total_cli_demand = (invoices_total_sum or 0) + (client_lost_total or 0) %}
+                {% set sales_share_pct = ((invoices_total_sum or 0) / total_cli_demand * 100) if total_cli_demand > 0 else 0 %}
+                {% if total_cli_demand > 0 %}
+                <div class="bg-white border rounded p-2 mb-2">
+                    <div class="d-flex justify-content-between align-items-center small mb-1 flex-wrap gap-1">
+                        <span>🟢 Інвойси: <strong class="text-success font-monospace">{{ "{:,.2f}".format(invoices_total_sum or 0) }} €</strong> <span class="text-muted">(товари: {{ "{:,.2f}".format(invoices_goods_sum or 0) }} €)</span></span>
+                        <span>🔴 Упущено: <strong class="text-danger font-monospace">{{ "{:,.2f}".format(client_lost_total or 0) }} €</strong></span>
+                        <span class="badge bg-dark-subtle text-dark font-monospace">Реалізація: {{ "{:.1f}".format(sales_share_pct) }}%</span>
+                    </div>
+                    <div class="progress" style="height: 8px;">
+                        <div class="progress-bar bg-success" style="width: {{ sales_share_pct }}%;" title="Продажі по інвойсах"></div>
+                        <div class="progress-bar bg-danger" style="width: {{ 100 - sales_share_pct }}%;" title="Упущений попит"></div>
+                    </div>
+                </div>
+                {% endif %}
+
+                <!-- Форма завантаження PDF інвойсів -->
+                <form action="/upload_client_invoice/{{ client.id }}" method="POST" enctype="multipart/form-data" class="mb-2">
+                    <div class="row g-1.5 align-items-center">
+                        <div class="col-md-7">
+                            <input type="file" name="invoice_files" class="form-control form-control-sm" accept=".pdf" multiple required>
+                        </div>
+                        <div class="col-md-5">
+                            <button type="submit" class="btn btn-sm btn-primary fw-bold w-100">📄 Завантажити PDF-інвойс(и)</button>
+                        </div>
+                    </div>
+                    <div class="d-flex flex-wrap gap-3 mt-1.5 align-items-center">
+                        <div class="form-check mb-0">
+                            <input class="form-check-input" type="checkbox" name="overwrite_existing" id="invOverwriteCb" checked>
+                            <label class="form-check-label small text-muted" for="invOverwriteCb">Оновити при збігу №</label>
+                        </div>
+                        <div class="form-check mb-0">
+                            <input class="form-check-input" type="checkbox" name="add_to_finance" id="invAddFinanceCb">
+                            <label class="form-check-label small text-success fw-semibold" for="invAddFinanceCb">➕ Також зарахувати в «Річний план» (Факт)</label>
+                        </div>
+                    </div>
+                </form>
+
+                <!-- Згорнута форма ручного додавання інвойсу -->
+                <div class="collapse mb-2" id="manualInvoiceFormCollapse">
+                    <div class="p-2 bg-white border rounded">
+                        <div class="fw-bold small text-primary mb-1.5">➕ Додати інвойс вручну</div>
+                        <form action="/add_client_invoice_manual/{{ client.id }}" method="POST">
+                            <div class="row g-1.5 mb-1.5">
+                                <div class="col-4"><input type="text" name="invoice_number" class="form-control form-control-sm fw-bold" placeholder="№ інвойсу *" required></div>
+                                <div class="col-4"><input type="date" name="invoice_date" class="form-control form-control-sm" value="{{ today_date or '' }}"></div>
+                                <div class="col-4"><input type="text" name="note" class="form-control form-control-sm" placeholder="Примітка"></div>
+                            </div>
+                            <div class="row g-1.5 mb-1.5">
+                                <div class="col-3"><input type="text" name="article" class="form-control form-control-sm" placeholder="Артикул"></div>
+                                <div class="col-4"><input type="text" name="description" class="form-control form-control-sm" placeholder="Опис деталі"></div>
+                                <div class="col-2"><input type="number" step="0.01" min="0" name="quantity" class="form-control form-control-sm text-center" value="1" placeholder="К-сть"></div>
+                                <div class="col-3"><input type="number" step="0.01" min="0" name="unit_price" class="form-control form-control-sm text-end" placeholder="Ціна €"></div>
+                            </div>
+                            <div class="d-flex justify-content-between align-items-center">
+                                <div class="form-check mb-0">
+                                    <input class="form-check-input" type="checkbox" name="is_service" id="manInvServiceCb">
+                                    <label class="form-check-label small text-muted" for="manInvServiceCb">🚚 Це доставка/послуга</label>
+                                </div>
+                                <button type="submit" class="btn btn-xs btn-success fw-bold px-3 py-0.5">💾 Зберегти інвойс</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+
+                <!-- Список завантажених інвойсів -->
+                {% if client_invoices %}
+                <div class="border-top pt-2" style="max-height: 310px; overflow-y: auto;">
+                    {% for inv in client_invoices %}
+                    <div class="bg-white border rounded mb-1.5 p-2">
+                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-1">
+                            <div>
+                                <button type="button" class="btn btn-xs btn-outline-primary py-0 px-1.5 fw-bold me-1" onclick="const el=document.getElementById('inv-items-{{ inv.id }}'); el.style.display = el.style.display === 'none' ? 'block' : 'none';">
+                                    📋 № {{ inv.invoice_number }}
+                                </button>
+                                <span class="badge bg-light text-dark border font-monospace">{{ inv.invoice_date or '—' }}</span>
+                                <strong class="text-success font-monospace ms-1">{{ "{:,.2f}".format(inv.total_amount) }} €</strong>
+                                {% if inv.shipping_amount > 0 %}
+                                    <span class="text-muted small">(тов: {{ "{:,.2f}".format(inv.goods_amount) }} € + дост: {{ "{:,.2f}".format(inv.shipping_amount) }} €)</span>
+                                {% endif %}
+                                <span class="badge bg-secondary-subtle text-dark border ms-1">{{ inv.items|length }} поз.</span>
+                            </div>
+                            <div class="d-flex gap-1">
+                                <button type="button" class="btn btn-xs btn-outline-secondary py-0 px-1.5" onclick="const el=document.getElementById('inv-items-{{ inv.id }}'); el.style.display = el.style.display === 'none' ? 'block' : 'none';" title="Показати / сховати позиції">👁️</button>
+                                <form action="/delete_client_invoice/{{ inv.id }}" method="POST" class="m-0" onsubmit="return confirm('Видалити інвойс № {{ inv.invoice_number }} та всі його позиції?');">
+                                    <input type="hidden" name="client_id" value="{{ client.id }}">
+                                    <button type="submit" class="btn btn-xs btn-outline-danger py-0 px-1.5" title="Видалити інвойс">🗑️</button>
+                                </form>
+                            </div>
+                        </div>
+
+                        <div id="inv-items-{{ inv.id }}" class="mt-2 pt-1.5 border-top" style="display: none;">
+                            <table class="table table-sm table-bordered mb-1.5 align-middle" style="font-size: 0.76rem;">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>Код</th>
+                                        <th>Опис</th>
+                                        <th class="text-center">К-сть</th>
+                                        <th class="text-end">Ціна €</th>
+                                        <th class="text-end">Сума €</th>
+                                        <th class="text-center"></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for it in inv.items %}
+                                    <tr class="{% if it.is_service %}table-light text-muted{% endif %}">
+                                        <td class="font-monospace fw-bold text-nowrap">
+                                            {% if it.is_service %}🚚 Доставка{% else %}{{ it.article or '—' }}{% endif %}
+                                            {% if it.in_lost_demand %}
+                                                <span class="badge bg-warning text-dark" style="font-size: 0.62rem;" title="Цей OEM-артикул також був у журналі упущеного попиту клієнта">🔥 Дефіцит</span>
+                                            {% endif %}
+                                        </td>
+                                        <td>
+                                            {{ it.description or '—' }}
+                                            {% if it.part_group %}<div class="text-muted" style="font-size: 0.68rem;">📂 {{ it.part_group }}</div>{% endif %}
+                                        </td>
+                                        <td class="text-center text-nowrap">{{ "{:g}".format(it.quantity) }}</td>
+                                        <td class="text-end font-monospace text-nowrap">{{ "{:,.2f}".format(it.unit_price) }}</td>
+                                        <td class="text-end font-monospace fw-bold text-nowrap">{{ "{:,.2f}".format(it.amount) }}</td>
+                                        <td class="text-center">
+                                            <form action="/delete_invoice_item/{{ it.id }}" method="POST" class="m-0" onsubmit="return confirm('Видалити позицію?');">
+                                                <input type="hidden" name="client_id" value="{{ client.id }}">
+                                                <button type="submit" class="btn btn-xs btn-outline-danger py-0 px-1" style="font-size: 0.68rem;">✕</button>
+                                            </form>
+                                        </td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                            <!-- Додати позицію до інвойсу -->
+                            <form action="/add_invoice_item/{{ inv.id }}" method="POST" class="row g-1 align-items-center">
+                                <input type="hidden" name="client_id" value="{{ client.id }}">
+                                <div class="col-3"><input type="text" name="article" class="form-control form-control-sm py-0" style="font-size: 0.74rem;" placeholder="+ Код"></div>
+                                <div class="col-4"><input type="text" name="description" class="form-control form-control-sm py-0" style="font-size: 0.74rem;" placeholder="Опис" required></div>
+                                <div class="col-2"><input type="number" step="0.01" min="0" name="quantity" class="form-control form-control-sm py-0 text-center" style="font-size: 0.74rem;" value="1"></div>
+                                <div class="col-2"><input type="number" step="0.01" min="0" name="unit_price" class="form-control form-control-sm py-0 text-end" style="font-size: 0.74rem;" placeholder="Ціна €" required></div>
+                                <div class="col-1"><button type="submit" class="btn btn-xs btn-success py-0 px-1.5 w-100">+</button></div>
+                            </form>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <div class="text-muted small text-center py-1">Інвойси ще не завантажені. Додайте PDF-інвойс вище для обліку продажів і порівняння з упущеним попитом.</div>
+                {% endif %}
+            </div>
+        </div>
+
         <div class="card shadow-sm mb-3 border-danger">
             <div class="card-header bg-danger text-white py-1.5 fw-bold d-flex justify-content-between align-items-center">
                 <span>📦 Зафіксувати відсутній товар (упущений попит)</span>
