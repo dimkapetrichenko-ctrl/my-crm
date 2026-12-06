@@ -5,7 +5,7 @@ import base64
 import psycopg2
 from psycopg2.extras import DictCursor
 from flask import Flask, render_template, request, redirect, url_for, session, send_file, jsonify
-from datetime import datetime, timedelta
+from datetime import datetime
 import pandas as pd
 import io
 import smtplib
@@ -1883,102 +1883,6 @@ def refuse_deal(client_id):
         cursor.execute(
             "INSERT INTO negotiations (client_id, date, result, author) VALUES (%s, %s, %s, %s)",
             (client_id, current_date, log_text, author)
-        )
-        
-        conn.commit()
-        cursor.close()
-        conn.close()
-        
-    return redirect(url_for('client_detail', client_id=client_id))
-
-@app.route('/add_quick_sale/<int:client_id>', methods=['POST'])
-@login_required
-def add_quick_sale(client_id):
-    amount = request.form.get('amount', 0)
-    invoice_no = request.form.get('invoice_no', '').strip()
-    payment_date = request.form.get('payment_date', '').strip()
-    month_name = request.form.get('month_name', '').strip()
-    next_action_days = int(request.form.get('next_action_days', 7))
-    
-    if not payment_date:
-        payment_date = datetime.now().strftime("%Y-%m-%d")
-        
-    try:
-        p_dt_parsed = datetime.strptime(payment_date, "%Y-%m-%d")
-        sale_year = p_dt_parsed.year
-        if not month_name:
-            month_name = UKR_MONTHS_LIST[p_dt_parsed.month - 1]
-    except Exception:
-        sale_year = datetime.now().year
-        if not month_name:
-            month_name = UKR_MONTHS_LIST[datetime.now().month - 1]
-        
-    try:
-        amt_val = float(amount)
-    except Exception:
-        amt_val = 0.0
-        
-    if amt_val > 0:
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        
-        cursor.execute(
-            "SELECT id, actual_amount, planned_amount FROM sales_plans WHERE client_id = %s AND COALESCE(plan_year, 2026) = %s ORDER BY id DESC LIMIT 1",
-            (client_id, sale_year)
-        )
-        existing_plan = cursor.fetchone()
-        
-        if existing_plan:
-            plan_id = existing_plan[0]
-            current_actual = float(existing_plan[1] or 0)
-            new_actual = current_actual + amt_val
-            cursor.execute(
-                "UPDATE sales_plans SET actual_amount = %s, payment_date = %s WHERE id = %s",
-                (new_actual, payment_date, plan_id)
-            )
-        else:
-            cursor.execute(
-                "INSERT INTO sales_plans (client_id, planned_amount, month_name, actual_amount, payment_date, plan_year) VALUES (%s, %s, %s, %s, %s, %s)",
-                (client_id, 0.0, month_name, amt_val, payment_date, sale_year)
-            )
-        
-        try:
-            p_date_obj = datetime.strptime(payment_date, "%Y-%m-%d")
-            next_date = (p_date_obj + timedelta(days=next_action_days)).strftime("%Y-%m-%d")
-        except Exception:
-            next_date = (datetime.now() + timedelta(days=next_action_days)).strftime("%Y-%m-%d")
-            
-        cursor.execute("SELECT manual_deals_count FROM clients WHERE id = %s", (client_id,))
-        md_row = cursor.fetchone()
-        cur_manual_deals = md_row[0] if md_row else None
-
-        if cur_manual_deals is not None:
-            new_manual_deals = int(cur_manual_deals) + 1
-            cursor.execute(
-                "UPDATE clients SET deal_stage = 'paid', next_event_date = %s, next_event_type = 'call', manual_deals_count = %s WHERE id = %s",
-                (next_date, new_manual_deals, client_id)
-            )
-        elif existing_plan:
-            cursor.execute("SELECT COUNT(*) FROM sales_plans WHERE client_id = %s AND actual_amount > 0", (client_id,))
-            auto_cnt = int(cursor.fetchone()[0] or 0)
-            new_manual_deals = auto_cnt + 1
-            cursor.execute(
-                "UPDATE clients SET deal_stage = 'paid', next_event_date = %s, next_event_type = 'call', manual_deals_count = %s WHERE id = %s",
-                (next_date, new_manual_deals, client_id)
-            )
-        else:
-            cursor.execute(
-                "UPDATE clients SET deal_stage = 'paid', next_event_date = %s, next_event_type = 'call' WHERE id = %s",
-                (next_date, client_id)
-            )
-        
-        inv_text = f" Рахунок/ТТН: {invoice_no}." if invoice_no else ""
-        current_dt = datetime.now().strftime("%Y-%m-%d %H:%M")
-        log_text = f"💰 [ОПЛАТА] Надійшло {amt_val:,.2f} EUR.{inv_text} Автоматично призначено контроль отримання товару на {next_date}."
-        
-        cursor.execute(
-            "INSERT INTO negotiations (client_id, date, result, author) VALUES (%s, %s, %s, %s)",
-            (client_id, current_dt, log_text, 'Продажі')
         )
         
         conn.commit()
