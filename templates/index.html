@@ -3963,8 +3963,9 @@ function renderDemandReports() {
     const inCatVal = ldFiltered.filter(x => x.in_mayer_catalog === 'Так').reduce((s, x) => s + (x.lost_value || 0), 0);
     const notCatVal = totalLost - inCatVal;
 
-    const totalSales = invFiltered.reduce((s, x) => s + (x.total_amount || 0), 0);
     const totalGoods = invFiltered.reduce((s, x) => s + (x.goods_amount || 0), 0);
+    const totalShippingIgnored = invFiltered.reduce((s, x) => s + (x.shipping_amount || 0), 0);
+    const totalSales = totalGoods; // Доставка (Transportation and Freight Forwarding Services) ігнорується
     const totalDemand = totalLost + totalSales;
     const lossShare = totalDemand > 0 ? (totalLost / totalDemand * 100) : 0;
 
@@ -3972,7 +3973,7 @@ function renderDemandReports() {
     setT('rep-kpi-lost', `${fmt(totalLost)} €`);
     setT('rep-kpi-lost-meta', `${ldFiltered.length} запитів · ${totalQty} шт.`);
     setT('rep-kpi-sales', `${fmt(totalSales)} €`);
-    setT('rep-kpi-sales-meta', `${invFiltered.length} інвойсів (товари: ${fmt(totalGoods)} €)`);
+    setT('rep-kpi-sales-meta', `${invFiltered.length} інвойсів · без доставки (ігнор. ${fmt(totalShippingIgnored)} €)`);
     setT('rep-kpi-total-demand', `${fmt(totalDemand)} €`);
     setT('rep-kpi-loss-ratio', `Частка втрат: ${lossShare.toFixed(1)}% · Реалізовано: ${(totalDemand > 0 ? (100 - lossShare) : 0).toFixed(1)}%`);
     setT('rep-kpi-cat-split', `✅ ${fmt(inCatVal)} € / ❌ ${fmt(notCatVal)} €`);
@@ -3990,7 +3991,7 @@ function renderDemandReports() {
     invFiltered.forEach(inv => {
         const m = (inv.invoice_date && inv.invoice_date.length >= 7) ? inv.invoice_date.slice(0, 7) : 'Невідомо';
         if (!byMonth[m]) byMonth[m] = { invCnt: 0, sales: 0, ldCnt: 0, qty: 0, lost: 0 };
-        byMonth[m].invCnt++; byMonth[m].sales += inv.total_amount || 0;
+        byMonth[m].invCnt++; byMonth[m].sales += inv.goods_amount || 0;
     });
     const sortedMonths = Object.keys(byMonth).sort();
 
@@ -4013,7 +4014,7 @@ function renderDemandReports() {
     invFiltered.forEach(inv => {
         const c = inv.country || 'Не вказано';
         if (!byCountry[c]) byCountry[c] = { invCnt: 0, sales: 0, ldCnt: 0, qty: 0, lost: 0 };
-        byCountry[c].invCnt++; byCountry[c].sales += inv.total_amount || 0;
+        byCountry[c].invCnt++; byCountry[c].sales += inv.goods_amount || 0;
     });
     const sortedCountries = Object.entries(byCountry).sort((a, b) => b[1].lost - a[1].lost || b[1].sales - a[1].sales);
 
@@ -4026,7 +4027,7 @@ function renderDemandReports() {
     invFiltered.forEach(inv => {
         const k = inv.client_name || 'Без клієнта';
         if (!byClient[k]) byClient[k] = { id: inv.client_id, country: inv.country || 'Не вказано', invCnt: 0, sales: 0, ldCnt: 0, lost: 0 };
-        byClient[k].invCnt++; byClient[k].sales += inv.total_amount || 0;
+        byClient[k].invCnt++; byClient[k].sales += inv.goods_amount || 0;
     });
     const sortedClients = Object.entries(byClient).sort((a, b) => (b[1].lost + b[1].sales) - (a[1].lost + a[1].sales));
 
@@ -4163,12 +4164,12 @@ function renderDemandReports() {
         }).join('') || '<tr><td colspan="6" class="text-center text-muted py-3">Немає даних.</td></tr>';
         tfoot.innerHTML = `<tr><td>РАЗОМ</td><td class="text-center">${invFiltered.length}</td><td class="text-end text-success font-monospace">${fmt(totalSales)} €</td><td class="text-center">${ldFiltered.length}</td><td class="text-center text-primary">${totalQty}</td><td class="text-end text-danger font-monospace">${fmt(totalLost)} €</td></tr>`;
     } else if (currentReportTableTab === 'invoices') {
-        thead.innerHTML = '<tr><th>Дата</th><th>№ Інвойсу</th><th>Клієнт</th><th>Країна</th><th class="text-center">Позицій</th><th class="text-end">Товари, €</th><th class="text-end">Доставка, €</th><th class="text-end text-success">Разом, €</th></tr>';
+        thead.innerHTML = '<tr><th>Дата</th><th>№ Інвойсу</th><th>Клієнт</th><th>Країна</th><th class="text-center">Позицій</th><th class="text-end text-success">Товари (продажі), €</th><th class="text-end text-muted">Доставка (ігнор.), €</th><th class="text-end text-muted">Разом у PDF, €</th></tr>';
         tbody.innerHTML = invFiltered.map(inv => {
-            return `<tr><td class="font-monospace text-muted">${escapeHtmlAbc(inv.invoice_date)}</td><td class="fw-bold font-monospace">${escapeHtmlAbc(inv.invoice_number)}</td><td><a href="/client/${inv.client_id}" class="fw-semibold text-decoration-none text-dark">🏢 ${escapeHtmlAbc(inv.client_name)}</a></td><td><span class="badge badge-soft-secondary">${escapeHtmlAbc(inv.country)}</span></td><td class="text-center">${inv.items_count}</td><td class="text-end font-monospace">${fmt(inv.goods_amount)} €</td><td class="text-end font-monospace text-muted">${fmt(inv.shipping_amount)} €</td><td class="text-end fw-bold text-success font-monospace">${fmt(inv.total_amount)} €</td></tr>`;
+            return `<tr><td class="font-monospace text-muted">${escapeHtmlAbc(inv.invoice_date)}</td><td class="fw-bold font-monospace">${escapeHtmlAbc(inv.invoice_number)}</td><td><a href="/client/${inv.client_id}" class="fw-semibold text-decoration-none text-dark">🏢 ${escapeHtmlAbc(inv.client_name)}</a></td><td><span class="badge badge-soft-secondary">${escapeHtmlAbc(inv.country)}</span></td><td class="text-center">${inv.items_count}</td><td class="text-end fw-bold text-success font-monospace">${fmt(inv.goods_amount)} €</td><td class="text-end font-monospace text-muted text-decoration-line-through">${fmt(inv.shipping_amount)} €</td><td class="text-end font-monospace text-muted">${fmt(inv.total_amount)} €</td></tr>`;
         }).join('') || '<tr><td colspan="8" class="text-center text-muted py-3">Інвойси за цей період ще не завантажені. Завантажте PDF-інвойси у картці клієнта.</td></tr>';
-        const shipSum = invFiltered.reduce((s, x) => s + (x.shipping_amount || 0), 0);
-        tfoot.innerHTML = `<tr><td colspan="4">РАЗОМ (${invFiltered.length} інв.)</td><td></td><td class="text-end font-monospace">${fmt(totalGoods)} €</td><td class="text-end font-monospace">${fmt(shipSum)} €</td><td class="text-end text-success font-monospace">${fmt(totalSales)} €</td></tr>`;
+        const pdfSum = invFiltered.reduce((s, x) => s + (x.total_amount || 0), 0);
+        tfoot.innerHTML = `<tr><td colspan="4">РАЗОМ (${invFiltered.length} інв.)</td><td></td><td class="text-end fw-bold text-success font-monospace">${fmt(totalGoods)} €</td><td class="text-end font-monospace text-muted text-decoration-line-through">${fmt(totalShippingIgnored)} €</td><td class="text-end font-monospace text-muted">${fmt(pdfSum)} €</td></tr>`;
     }
 }
 
