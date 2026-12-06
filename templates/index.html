@@ -1,10 +1,6 @@
 {% extends 'base.html' %}
 {% block content %}
 
-<!-- ПІДКЛЮЧЕННЯ РУКОПИСНИХ ШРИФТІВ ДЛЯ БЛОКНОТА -->
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;600;700&family=Marck+Script&family=Neucha&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 
 <!-- КОМПАКТНІ ВЕРХНІ ФІНАНСОВІ ВІДЖЕТИ -->
@@ -14,7 +10,7 @@
             <div class="d-flex justify-content-between align-items-center">
                 <div>
                     <span class="text-uppercase text-muted fw-bold" style="font-size: 0.65rem; letter-spacing: 0.5px;">📁 Усього заплановано ({% if finance_year_filter == "all" %}Усі роки{% else %}{{ finance_year_filter or "2026" }}{% endif %})</span>
-                    <h5 class="mb-0 fw-bold text-dark" style="font-size: 1.15rem;">{{ "{:,.2f}".format(total_planned or 0) }} €</h5>
+                    <h5 class="mb-0 fw-bold text-dark" id="kpi-top-planned" style="font-size: 1.15rem;">{{ "{:,.2f}".format(total_planned or 0) }} €</h5>
                 </div>
                 <div class="bg-warning-subtle text-warning p-1.5 rounded-circle fs-5 d-flex align-items-center justify-content-center" style="width: 32px; height: 32px;">
                     <i class="bi bi-calendar2-check"></i>
@@ -27,7 +23,7 @@
             <div class="d-flex justify-content-between align-items-center">
                 <div>
                     <span class="text-uppercase text-muted fw-bold" style="font-size: 0.65rem; letter-spacing: 0.5px;">💰 Фактично оплачено</span>
-                    <h5 class="mb-0 fw-bold text-success" style="font-size: 1.15rem;">{{ "{:,.2f}".format(total_actual or 0) }} €</h5>
+                    <h5 class="mb-0 fw-bold text-success" id="kpi-top-actual" style="font-size: 1.15rem;">{{ "{:,.2f}".format(total_actual or 0) }} €</h5>
                 </div>
                 <div class="bg-success-subtle text-success p-1.5 rounded-circle fs-5 d-flex align-items-center justify-content-center" style="width: 32px; height: 32px;">
                     <i class="bi bi-cash-stack"></i>
@@ -40,7 +36,7 @@
             <div class="d-flex justify-content-between align-items-center">
                 <div>
                     <span class="text-uppercase text-muted fw-bold" style="font-size: 0.65rem; letter-spacing: 0.5px;">🎯 Залишилось виконати</span>
-                    <h5 class="mb-0 fw-bold text-primary" style="font-size: 1.15rem;">{{ "{:,.2f}".format(total_remaining or 0) }} €</h5>
+                    <h5 class="mb-0 fw-bold text-primary" id="kpi-top-remaining" style="font-size: 1.15rem;">{{ "{:,.2f}".format(total_remaining or 0) }} €</h5>
                 </div>
                 <div class="bg-primary-subtle text-primary p-1.5 rounded-circle fs-5 d-flex align-items-center justify-content-center" style="width: 32px; height: 32px;">
                     <i class="bi bi-graph-up-arrow"></i>
@@ -82,9 +78,9 @@
                     <i class="bi bi-box-seam me-1"></i> Упущений попит
                 </button>
 
-                <!-- Вкладка: БЛОКНОТ -->
-                <button onclick="switchWindow('notepad-win')" id="btn-notepad-win" class="btn btn-sm btn-outline-secondary fw-semibold px-3">
-                    <i class="bi bi-journal-bookmark text-warning me-1"></i> Блокнот
+                <!-- Вкладка: ЗВІТИ ТА ДІАГРАМИ -->
+                <button onclick="switchWindow('reports-win')" id="btn-reports-win" class="btn btn-sm btn-outline-secondary fw-semibold px-3">
+                    <i class="bi bi-bar-chart-line-fill text-warning me-1"></i> Звіти та діаграми
                 </button>
             </div>
         </div>
@@ -463,89 +459,201 @@
     </div>
 </div>
 
-<!-- ВІКНО: БЛОКНОТ -->
-<div id="window-notepad-win" class="crm-window" style="display: none;">
-    <div class="row g-3">
-        <!-- ЛІВА ЧАСТИНА: СТВОРЕННЯ НОВОЇ СТОРІНКИ -->
-        <div class="col-md-5">
-            <div class="notebook-sheet shadow">
-                <form action="/add_note" method="POST">
-                    <div class="notebook-sheet-header mb-2 d-flex justify-content-between align-items-center">
-                        <div>
-                            <span class="text-muted small"><strong>📅 Дата:</strong> {{ today_date }}</span>
-                        </div>
-                        <div class="d-flex align-items-center gap-2">
-                            <select name="tag" class="form-select form-select-sm py-0 px-2 fw-bold" style="font-size: 0.75rem; width: auto;">
-                                <option value="📌 Примітка" selected>📌 Примітка</option>
-                                <option value="💡 Ідея">💡 Ідея</option>
-                                <option value="📞 Перемовини">📞 Перемовини</option>
-                                <option value="⚙️ Запчастини">⚙️ Запчастини</option>
-                                <option value="🔥 Важливо">🔥 Важливо</option>
-                            </select>
-                            <select name="ink_color" class="form-select form-select-sm py-0 px-2 fw-bold" style="font-size: 0.75rem; width: auto;" onchange="updateInkColor(this, 'new-note-content')">
-                                <option value="#1e3a8a" selected>🖊️ Синє чорнило</option>
-                                <option value="#111827">🖋️ Чорна ручка</option>
-                                <option value="#991b1b">✒️ Червона паста</option>
-                                <option value="#15803d">🟢 Зелена паста</option>
-                            </select>
+<!-- ВІКНО: ЗВІТИ ТА ДІАГРАМИ -->
+<div id="window-reports-win" class="crm-window" style="display: none;">
+    <div class="card border-0 shadow-sm">
+        <div class="card-header bg-dark text-white py-2 px-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <span class="fw-bold"><i class="bi bi-bar-chart-line-fill text-warning me-1"></i> Звіти та діаграми: Продажі (Інвойси) vs Упущений попит</span>
+            <span class="small text-white-50">Фільтруйте за періодом, країною, групою запчастин, брендом або клієнтом</span>
+        </div>
+        <div id="reports-main-content">
+            <!-- ПАНЕЛЬ ФІЛЬТРІВ ЗВІТУ -->
+            <div class="p-2.5 bg-light border-bottom" style="font-size: 0.8rem;">
+                <div class="row g-1.5 align-items-end mb-1.5">
+                    <div class="col-md-2">
+                        <label class="form-label mb-0 fw-bold small">📅 Дата з:</label>
+                        <input type="date" id="rep-date-from" class="form-control form-control-sm" onchange="renderDemandReports()">
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label mb-0 fw-bold small">📅 Дата по:</label>
+                        <input type="date" id="rep-date-to" class="form-control form-control-sm" onchange="renderDemandReports()">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label mb-0 fw-bold small">⚡ Швидкий період:</label>
+                        <div class="btn-group btn-group-sm w-100" role="group">
+                            <button type="button" class="btn btn-outline-secondary py-0.5 px-1.5" onclick="setReportPeriod('all')">Весь</button>
+                            <button type="button" class="btn btn-outline-secondary py-0.5 px-1.5" onclick="setReportPeriod('2026')">2026</button>
+                            <button type="button" class="btn btn-outline-secondary py-0.5 px-1.5" onclick="setReportPeriod('2027')">2027</button>
+                            <button type="button" class="btn btn-outline-secondary py-0.5 px-1.5" onclick="setReportPeriod('30d')">30 дн.</button>
+                            <button type="button" class="btn btn-outline-secondary py-0.5 px-1.5" onclick="setReportPeriod('month')">Місяць</button>
                         </div>
                     </div>
-
-                    <input type="text" name="title" class="notebook-title-input mb-1" placeholder="Заголовок нотатки..." required>
-                    <textarea name="content" id="new-note-content" class="notebook-textarea" rows="13" placeholder="Напишіть текст тут..." required></textarea>
-
-                    <div class="d-flex justify-content-between align-items-center mt-3 pt-2 border-top">
-                        <span class="text-muted small font-monospace">Стор. Нова</span>
-                        <button type="submit" class="btn btn-sm btn-dark fw-bold px-4 shadow-sm">
-                            💾 Записати в блокнот
+                    <div class="col-md-2">
+                        <label class="form-label mb-0 fw-bold small">Каталог MAYER:</label>
+                        <select id="rep-catalog" class="form-select form-select-sm" onchange="renderDemandReports()">
+                            <option value="">Усі</option>
+                            <option value="Так">✅ Так</option>
+                            <option value="Ні">❌ Ні</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label mb-0 fw-bold small">Склад UA:</label>
+                        <select id="rep-warehouse" class="form-select form-select-sm" onchange="renderDemandReports()">
+                            <option value="">Усі</option>
+                            <option value="Так">🇺🇦 Так</option>
+                            <option value="Ні">🇺🇦 Ні</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="row g-1.5 align-items-end">
+                    <div class="col-md-3">
+                        <label class="form-label mb-0 fw-bold small">📂 Група запчастин:</label>
+                        <select id="rep-part-group" class="form-select form-select-sm" onchange="renderDemandReports()">
+                            <option value="">Усі групи</option>
+                            {% for pg in part_groups_presets %}
+                            <option value="{{ pg }}">{{ pg }}</option>
+                            {% endfor %}
+                            <option value="__none__">⚪ Не вказано</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label mb-0 fw-bold small">🌍 Країна:</label>
+                        <select id="rep-country" class="form-select form-select-sm" onchange="renderDemandReports()">
+                            <option value="">Усі країни</option>
+                            {% for c_item in countries %}
+                            <option value="{{ c_item }}">{{ c_item }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label mb-0 fw-bold small">🏢 Клієнт:</label>
+                        <select id="rep-client" class="form-select form-select-sm" onchange="renderDemandReports()">
+                            <option value="">Усі клієнти</option>
+                            {% for sel_c in all_selector_clients %}
+                            <option value="{{ sel_c[0] }}">{{ sel_c[1] }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-1">
+                        <label class="form-label mb-0 fw-bold small">Бренд:</label>
+                        <select id="rep-brand" class="form-select form-select-sm" onchange="renderDemandReports()">
+                            <option value="">Усі</option>
+                            <option value="Vaderstad">Vaderstad</option>
+                            <option value="Horsch">Horsch</option>
+                            <option value="Bednar">Bednar</option>
+                            <option value="Kverneland">Kverneland</option>
+                            <option value="Pottinger">Pottinger</option>
+                            <option value="Gaspardo">Gaspardo</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label mb-0 fw-bold small">Виробник:</label>
+                        <select id="rep-manufacturer" class="form-select form-select-sm" onchange="renderDemandReports()">
+                            <option value="">Усі</option>
+                            <option value="Оригінал">⭐ Оригінал</option>
+                            <option value="Замінник">⚙️ Замінник</option>
+                            <option value="__none__">⚪ Не вказано</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2 d-flex gap-1">
+                        <button type="button" class="btn btn-sm btn-outline-secondary px-2" onclick="resetDemandReportFilters()" title="Скинути фільтри звіту">🔄</button>
+                        <button type="button" class="btn btn-sm btn-success fw-bold flex-fill" onclick="exportDemandReportExcel()">
+                            <i class="bi bi-file-earmark-excel"></i> Звіт Excel
                         </button>
                     </div>
-                </form>
-            </div>
-        </div>
-
-        <!-- ПРАВА ЧАСТИНА: АРХІВ СТОРІНОК БЛОКНОТА -->
-        <div class="col-md-7">
-            <div class="d-flex justify-content-between align-items-center mb-2">
-                <span class="fw-bold text-dark"><i class="bi bi-journal-text me-1"></i> Збережені сторінки блокнота ({{ notes_list|length }})</span>
-                <span class="text-muted small">Клікніть "✏️ Редагувати", щоб внести виправлення</span>
+                </div>
             </div>
 
-            <div class="row g-3" style="max-height: 78vh; overflow-y: auto;">
-                {% for note in notes_list %}
-                <div class="col-md-6">
-                    <div class="notebook-sheet notebook-saved-sheet shadow-xs h-100 d-flex flex-column justify-content-between position-relative">
-                        <div>
-                            <div class="notebook-sheet-header mb-1.5 d-flex justify-content-between align-items-center">
-                                <span class="badge bg-light text-dark border font-monospace" style="font-size: 0.7rem;">🕒 {{ note.created_at }}</span>
-                                <span class="badge bg-warning-subtle text-dark border border-warning" style="font-size: 0.72rem;">{{ note.tag }}</span>
-                            </div>
-                            <h6 class="fw-bold text-dark border-bottom pb-1 mb-2 font-monospace">{{ note.title }}</h6>
-                            <div class="notebook-saved-text" style="color: {{ note.ink_color or '#1e3a8a' }} !important;">{{ note.content.strip() }}</div>
+            <!-- KPI-РЯДОК ЗВІТУ -->
+            <div class="p-3 bg-white">
+                <div class="row g-2 mb-3">
+                    <div class="col-md-3">
+                        <div class="border rounded p-2 border-start border-4 border-danger bg-light-subtle h-100">
+                            <div class="text-uppercase text-muted fw-bold" style="font-size: 0.65rem;">🔴 Упущена вигода (за фільтром)</div>
+                            <h5 class="mb-0 fw-bold text-danger font-monospace" id="rep-kpi-lost">0.00 €</h5>
+                            <small class="text-muted" id="rep-kpi-lost-meta">0 запитів · 0 шт.</small>
                         </div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="border rounded p-2 border-start border-4 border-success bg-light-subtle h-100">
+                            <div class="text-uppercase text-muted fw-bold" style="font-size: 0.65rem;">🟢 Продажі за інвойсами</div>
+                            <h5 class="mb-0 fw-bold text-success font-monospace" id="rep-kpi-sales">0.00 €</h5>
+                            <small class="text-muted" id="rep-kpi-sales-meta">0 інвойсів (товари: 0.00 €)</small>
+                        </div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="border rounded p-2 border-start border-4 border-primary bg-light-subtle h-100">
+                            <div class="text-uppercase text-muted fw-bold" style="font-size: 0.65rem;">⚖️ Загальний попит (Продажі + Втрати)</div>
+                            <h5 class="mb-0 fw-bold text-primary font-monospace" id="rep-kpi-total-demand">0.00 €</h5>
+                            <small class="text-muted" id="rep-kpi-loss-ratio">Частка втрат: 0.0%</small>
+                        </div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="border rounded p-2 border-start border-4 border-warning bg-light-subtle h-100">
+                            <div class="text-uppercase text-muted fw-bold" style="font-size: 0.65rem;">📦 Каталог MAYER (Так / Ні)</div>
+                            <div class="fw-bold font-monospace text-dark" style="font-size: 0.92rem;" id="rep-kpi-cat-split">0 € / 0 €</div>
+                            <small class="text-muted" id="rep-kpi-cat-pct">Склад: 0% · Розширення: 0%</small>
+                        </div>
+                    </div>
+                </div>
 
-                        <div class="d-flex justify-content-between align-items-center mt-3 pt-2 border-top">
-                            <span class="text-muted font-monospace" style="font-size: 0.68rem;">Стор. #{{ note.id }}</span>
-                            <div class="d-flex gap-1">
-                                <button type="button" class="btn btn-xs btn-outline-secondary py-0 px-1.5 fw-bold" 
-                                        onclick="openEditNoteModal({{ note.id }}, '{{ note.title|e }}', `{{ note.content|replace('`', '\\`') }}`, '{{ note.tag }}', '{{ note.ink_color or '#1e3a8a' }}')">
-                                    ✏️ Редагувати
-                                </button>
-                                <form action="/delete_note/{{ note.id }}" method="POST" class="m-0" onsubmit="return confirm('Вирвати цю сторінку з блокнота?');">
-                                    <button type="submit" class="btn btn-xs btn-outline-danger py-0 px-1.5" title="Видалити сторінку">🗑️</button>
-                                </form>
+                <!-- ДІАГРАМИ (CHART.JS) -->
+                <div class="row g-3 mb-3">
+                    <div class="col-lg-7">
+                        <div class="card border shadow-xs h-100">
+                            <div class="card-header bg-light py-1.5 px-3 fw-bold small">📈 Динаміка по місяцях: Продажі (Інвойси) vs Упущена вигода (€)</div>
+                            <div class="card-body p-2" style="height: 260px;">
+                                <canvas id="repChartMonthly"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-lg-5">
+                        <div class="card border shadow-xs h-100">
+                            <div class="card-header bg-light py-1.5 px-3 fw-bold small">🌍 Упущена вигода по країнах (€)</div>
+                            <div class="card-body p-2" style="height: 260px;">
+                                <canvas id="repChartCountries"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-lg-6">
+                        <div class="card border shadow-xs h-100">
+                            <div class="card-header bg-light py-1.5 px-3 fw-bold small">📂 Упущена вигода за групами запчастин (Є в MAYER vs Немає)</div>
+                            <div class="card-body p-2" style="height: 280px;">
+                                <canvas id="repChartGroups"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-lg-6">
+                        <div class="card border shadow-xs h-100">
+                            <div class="card-header bg-light py-1.5 px-3 fw-bold small">🏢 ТОП-10 клієнтів: Продажі (Інвойси) vs Упущена вигода (€)</div>
+                            <div class="card-body p-2" style="height: 280px;">
+                                <canvas id="repChartClients"></canvas>
                             </div>
                         </div>
                     </div>
                 </div>
-                {% endfor %}
 
-                {% if not notes_list %}
-                <div class="col-12 text-center text-muted py-5">
-                    <i class="bi bi-journal-x fs-1 text-secondary d-block mb-2"></i>
-                    Блокнот порожній. Запишіть першу примітку на сторінці зліва!
+                <!-- ЗВЕДЕНІ АНАЛІТИЧНІ ТАБЛИЦІ -->
+                <div class="card border shadow-xs">
+                    <div class="card-header bg-dark text-white py-1.5 px-2.5 d-flex flex-wrap align-items-center justify-content-between gap-1.5">
+                        <span class="fw-bold small">📋 Аналітичні таблиці за розрізами:</span>
+                        <div class="btn-group btn-group-sm flex-wrap" role="group">
+                            <button type="button" id="btn-reptbl-groups" class="btn btn-light text-dark fw-bold py-0.5 px-2" onclick="switchReportTable('groups')">📂 Групи запчастин</button>
+                            <button type="button" id="btn-reptbl-clients" class="btn btn-outline-light py-0.5 px-2" onclick="switchReportTable('clients')">🏢 Клієнти (vs Інвойси)</button>
+                            <button type="button" id="btn-reptbl-countries" class="btn btn-outline-light py-0.5 px-2" onclick="switchReportTable('countries')">🌍 Країни</button>
+                            <button type="button" id="btn-reptbl-brands" class="btn btn-outline-light py-0.5 px-2" onclick="switchReportTable('brands')">🚜 Бренди</button>
+                            <button type="button" id="btn-reptbl-months" class="btn btn-outline-light py-0.5 px-2" onclick="switchReportTable('months')">📅 По місяцях</button>
+                            <button type="button" id="btn-reptbl-invoices" class="btn btn-outline-light py-0.5 px-2" onclick="switchReportTable('invoices')">🧾 Інвойси</button>
+                        </div>
+                    </div>
+                    <div class="table-responsive" style="max-height: 45vh; overflow-y: auto;">
+                        <table class="table table-sm table-hover align-middle mb-0" style="font-size: 0.82rem;">
+                            <thead class="table-light position-sticky top-0" id="rep-table-head"></thead>
+                            <tbody id="rep-table-body"></tbody>
+                            <tfoot class="table-light fw-bold border-top position-sticky bottom-0" id="rep-table-foot"></tfoot>
+                        </table>
+                    </div>
                 </div>
-                {% endif %}
             </div>
         </div>
     </div>
@@ -630,9 +738,6 @@
                 </button>
                 <button type="button" id="btn-demand-sub-top10" class="btn btn-sm btn-outline-light fw-semibold px-3 py-1" onclick="switchDemandSubTab('top10')">
                     🔥 ТОП-10 дефіцитних артикулів <span class="badge bg-danger text-white ms-1">{{ top_demand|length }}</span>
-                </button>
-                <button type="button" id="btn-demand-sub-reports" class="btn btn-sm btn-outline-warning fw-semibold px-3 py-1" onclick="switchDemandSubTab('reports')">
-                    📊 Звіти та діаграми
                 </button>
             </div>
             <div class="small text-white-50 d-none d-lg-block" style="font-size: 0.76rem;">
@@ -931,198 +1036,6 @@
                 </table>
             </div>
         </div>
-
-        <!-- ПІДВКЛАДКА 3: ЗВІТИ ТА ДІАГРАМИ (УПУЩЕНА ВИГОДА + ПОРІВНЯННЯ З ІНВОЙСАМИ) -->
-        <div id="demand-subtab-reports" style="display: none;">
-            <!-- ПАНЕЛЬ ФІЛЬТРІВ ЗВІТУ -->
-            <div class="p-2.5 bg-light border-bottom" style="font-size: 0.8rem;">
-                <div class="row g-1.5 align-items-end mb-1.5">
-                    <div class="col-md-2">
-                        <label class="form-label mb-0 fw-bold small">📅 Дата з:</label>
-                        <input type="date" id="rep-date-from" class="form-control form-control-sm" onchange="renderDemandReports()">
-                    </div>
-                    <div class="col-md-2">
-                        <label class="form-label mb-0 fw-bold small">📅 Дата по:</label>
-                        <input type="date" id="rep-date-to" class="form-control form-control-sm" onchange="renderDemandReports()">
-                    </div>
-                    <div class="col-md-4">
-                        <label class="form-label mb-0 fw-bold small">⚡ Швидкий період:</label>
-                        <div class="btn-group btn-group-sm w-100" role="group">
-                            <button type="button" class="btn btn-outline-secondary py-0.5 px-1.5" onclick="setReportPeriod('all')">Весь</button>
-                            <button type="button" class="btn btn-outline-secondary py-0.5 px-1.5" onclick="setReportPeriod('2026')">2026</button>
-                            <button type="button" class="btn btn-outline-secondary py-0.5 px-1.5" onclick="setReportPeriod('2027')">2027</button>
-                            <button type="button" class="btn btn-outline-secondary py-0.5 px-1.5" onclick="setReportPeriod('30d')">30 дн.</button>
-                            <button type="button" class="btn btn-outline-secondary py-0.5 px-1.5" onclick="setReportPeriod('month')">Місяць</button>
-                        </div>
-                    </div>
-                    <div class="col-md-2">
-                        <label class="form-label mb-0 fw-bold small">Каталог MAYER:</label>
-                        <select id="rep-catalog" class="form-select form-select-sm" onchange="renderDemandReports()">
-                            <option value="">Усі</option>
-                            <option value="Так">✅ Так</option>
-                            <option value="Ні">❌ Ні</option>
-                        </select>
-                    </div>
-                    <div class="col-md-2">
-                        <label class="form-label mb-0 fw-bold small">Склад UA:</label>
-                        <select id="rep-warehouse" class="form-select form-select-sm" onchange="renderDemandReports()">
-                            <option value="">Усі</option>
-                            <option value="Так">🇺🇦 Так</option>
-                            <option value="Ні">🇺🇦 Ні</option>
-                        </select>
-                    </div>
-                </div>
-                <div class="row g-1.5 align-items-end">
-                    <div class="col-md-3">
-                        <label class="form-label mb-0 fw-bold small">📂 Група запчастин:</label>
-                        <select id="rep-part-group" class="form-select form-select-sm" onchange="renderDemandReports()">
-                            <option value="">Усі групи</option>
-                            {% for pg in part_groups_presets %}
-                            <option value="{{ pg }}">{{ pg }}</option>
-                            {% endfor %}
-                            <option value="__none__">⚪ Не вказано</option>
-                        </select>
-                    </div>
-                    <div class="col-md-2">
-                        <label class="form-label mb-0 fw-bold small">🌍 Країна:</label>
-                        <select id="rep-country" class="form-select form-select-sm" onchange="renderDemandReports()">
-                            <option value="">Усі країни</option>
-                            {% for c_item in countries %}
-                            <option value="{{ c_item }}">{{ c_item }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                    <div class="col-md-2">
-                        <label class="form-label mb-0 fw-bold small">🏢 Клієнт:</label>
-                        <select id="rep-client" class="form-select form-select-sm" onchange="renderDemandReports()">
-                            <option value="">Усі клієнти</option>
-                            {% for sel_c in all_selector_clients %}
-                            <option value="{{ sel_c[0] }}">{{ sel_c[1] }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                    <div class="col-md-1">
-                        <label class="form-label mb-0 fw-bold small">Бренд:</label>
-                        <select id="rep-brand" class="form-select form-select-sm" onchange="renderDemandReports()">
-                            <option value="">Усі</option>
-                            <option value="Vaderstad">Vaderstad</option>
-                            <option value="Horsch">Horsch</option>
-                            <option value="Bednar">Bednar</option>
-                            <option value="Kverneland">Kverneland</option>
-                            <option value="Pottinger">Pottinger</option>
-                            <option value="Gaspardo">Gaspardo</option>
-                        </select>
-                    </div>
-                    <div class="col-md-2">
-                        <label class="form-label mb-0 fw-bold small">Виробник:</label>
-                        <select id="rep-manufacturer" class="form-select form-select-sm" onchange="renderDemandReports()">
-                            <option value="">Усі</option>
-                            <option value="Оригінал">⭐ Оригінал</option>
-                            <option value="Замінник">⚙️ Замінник</option>
-                            <option value="__none__">⚪ Не вказано</option>
-                        </select>
-                    </div>
-                    <div class="col-md-2 d-flex gap-1">
-                        <button type="button" class="btn btn-sm btn-outline-secondary px-2" onclick="resetDemandReportFilters()" title="Скинути фільтри звіту">🔄</button>
-                        <button type="button" class="btn btn-sm btn-success fw-bold flex-fill" onclick="exportDemandReportExcel()">
-                            <i class="bi bi-file-earmark-excel"></i> Звіт Excel
-                        </button>
-                    </div>
-                </div>
-            </div>
-
-            <!-- KPI-РЯДОК ЗВІТУ -->
-            <div class="p-3 bg-white">
-                <div class="row g-2 mb-3">
-                    <div class="col-md-3">
-                        <div class="border rounded p-2 border-start border-4 border-danger bg-light-subtle h-100">
-                            <div class="text-uppercase text-muted fw-bold" style="font-size: 0.65rem;">🔴 Упущена вигода (за фільтром)</div>
-                            <h5 class="mb-0 fw-bold text-danger font-monospace" id="rep-kpi-lost">0.00 €</h5>
-                            <small class="text-muted" id="rep-kpi-lost-meta">0 запитів · 0 шт.</small>
-                        </div>
-                    </div>
-                    <div class="col-md-3">
-                        <div class="border rounded p-2 border-start border-4 border-success bg-light-subtle h-100">
-                            <div class="text-uppercase text-muted fw-bold" style="font-size: 0.65rem;">🟢 Продажі за інвойсами</div>
-                            <h5 class="mb-0 fw-bold text-success font-monospace" id="rep-kpi-sales">0.00 €</h5>
-                            <small class="text-muted" id="rep-kpi-sales-meta">0 інвойсів (товари: 0.00 €)</small>
-                        </div>
-                    </div>
-                    <div class="col-md-3">
-                        <div class="border rounded p-2 border-start border-4 border-primary bg-light-subtle h-100">
-                            <div class="text-uppercase text-muted fw-bold" style="font-size: 0.65rem;">⚖️ Загальний попит (Продажі + Втрати)</div>
-                            <h5 class="mb-0 fw-bold text-primary font-monospace" id="rep-kpi-total-demand">0.00 €</h5>
-                            <small class="text-muted" id="rep-kpi-loss-ratio">Частка втрат: 0.0%</small>
-                        </div>
-                    </div>
-                    <div class="col-md-3">
-                        <div class="border rounded p-2 border-start border-4 border-warning bg-light-subtle h-100">
-                            <div class="text-uppercase text-muted fw-bold" style="font-size: 0.65rem;">📦 Каталог MAYER (Так / Ні)</div>
-                            <div class="fw-bold font-monospace text-dark" style="font-size: 0.92rem;" id="rep-kpi-cat-split">0 € / 0 €</div>
-                            <small class="text-muted" id="rep-kpi-cat-pct">Склад: 0% · Розширення: 0%</small>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- ДІАГРАМИ (CHART.JS) -->
-                <div class="row g-3 mb-3">
-                    <div class="col-lg-7">
-                        <div class="card border shadow-xs h-100">
-                            <div class="card-header bg-light py-1.5 px-3 fw-bold small">📈 Динаміка по місяцях: Продажі (Інвойси) vs Упущена вигода (€)</div>
-                            <div class="card-body p-2" style="height: 260px;">
-                                <canvas id="repChartMonthly"></canvas>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="col-lg-5">
-                        <div class="card border shadow-xs h-100">
-                            <div class="card-header bg-light py-1.5 px-3 fw-bold small">🌍 Упущена вигода по країнах (€)</div>
-                            <div class="card-body p-2" style="height: 260px;">
-                                <canvas id="repChartCountries"></canvas>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="col-lg-6">
-                        <div class="card border shadow-xs h-100">
-                            <div class="card-header bg-light py-1.5 px-3 fw-bold small">📂 Упущена вигода за групами запчастин (Є в MAYER vs Немає)</div>
-                            <div class="card-body p-2" style="height: 280px;">
-                                <canvas id="repChartGroups"></canvas>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="col-lg-6">
-                        <div class="card border shadow-xs h-100">
-                            <div class="card-header bg-light py-1.5 px-3 fw-bold small">🏢 ТОП-10 клієнтів: Продажі (Інвойси) vs Упущена вигода (€)</div>
-                            <div class="card-body p-2" style="height: 280px;">
-                                <canvas id="repChartClients"></canvas>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- ЗВЕДЕНІ АНАЛІТИЧНІ ТАБЛИЦІ -->
-                <div class="card border shadow-xs">
-                    <div class="card-header bg-dark text-white py-1.5 px-2.5 d-flex flex-wrap align-items-center justify-content-between gap-1.5">
-                        <span class="fw-bold small">📋 Аналітичні таблиці за розрізами:</span>
-                        <div class="btn-group btn-group-sm flex-wrap" role="group">
-                            <button type="button" id="btn-reptbl-groups" class="btn btn-light text-dark fw-bold py-0.5 px-2" onclick="switchReportTable('groups')">📂 Групи запчастин</button>
-                            <button type="button" id="btn-reptbl-clients" class="btn btn-outline-light py-0.5 px-2" onclick="switchReportTable('clients')">🏢 Клієнти (vs Інвойси)</button>
-                            <button type="button" id="btn-reptbl-countries" class="btn btn-outline-light py-0.5 px-2" onclick="switchReportTable('countries')">🌍 Країни</button>
-                            <button type="button" id="btn-reptbl-brands" class="btn btn-outline-light py-0.5 px-2" onclick="switchReportTable('brands')">🚜 Бренди</button>
-                            <button type="button" id="btn-reptbl-months" class="btn btn-outline-light py-0.5 px-2" onclick="switchReportTable('months')">📅 По місяцях</button>
-                            <button type="button" id="btn-reptbl-invoices" class="btn btn-outline-light py-0.5 px-2" onclick="switchReportTable('invoices')">🧾 Інвойси</button>
-                        </div>
-                    </div>
-                    <div class="table-responsive" style="max-height: 45vh; overflow-y: auto;">
-                        <table class="table table-sm table-hover align-middle mb-0" style="font-size: 0.82rem;">
-                            <thead class="table-light position-sticky top-0" id="rep-table-head"></thead>
-                            <tbody id="rep-table-body"></tbody>
-                            <tfoot class="table-light fw-bold border-top position-sticky bottom-0" id="rep-table-foot"></tfoot>
-                        </table>
-                    </div>
-                </div>
-            </div>
-        </div>
     </div>
 </div>
 
@@ -1266,7 +1179,9 @@
             <div class="card shadow-sm border-0">
                 <div class="card-header bg-dark text-white py-2 fw-bold">➕ Додати плановий рядок</div>
                 <div class="card-body p-3 bg-light-subtle" style="font-size: 0.85rem;">
-                    <form action="/add_finance_plan" method="POST" onsubmit="syncClientId()">
+                    <form id="addFinanceForm" action="/add_finance_plan" method="POST">
+                        <input type="hidden" name="current_finance_year" value="{{ finance_year_filter }}">
+                        <input type="hidden" name="current_finance_month" value="{{ finance_month_filter }}">
                         <div class="mb-2">
                             <label class="form-label mb-0 fw-bold">Назва клієнта (пошук):</label>
                             <input type="text" id="client_search_input" class="form-control form-control-sm" placeholder="🔍 Почніть писати..." list="clients_datalist" oninput="syncClientId()" required autocomplete="off">
@@ -1329,6 +1244,7 @@
                         <button type="button" class="btn btn-sm btn-outline-success fw-bold" data-bs-toggle="modal" data-bs-target="#copyFinanceYearModal" title="Скопіювати планові рядки з 2026 року на 2027 рік із коефіцієнтом росту">
                             📋 Перенести план на 2027
                         </button>
+                        <span id="finance-save-toast" class="badge bg-success-subtle text-success border border-success" style="display: none; font-size: 0.78rem;">✔ Збережено</span>
                     </div>
                     <form method="GET" action="/" class="d-flex align-items-center gap-1 mb-0">
                         <input type="hidden" name="tab" value="finance">
@@ -1348,24 +1264,24 @@
                                 <th>Назва клієнта</th><th>Країна</th><th class="text-center">Рік</th><th class="text-end text-primary">Заплановано, EUR</th><th>Місяць</th><th class="text-end text-success">Фактично, EUR</th><th>Дата надходження</th><th class="text-center">Дія</th>
                             </tr>
                         </thead>
-                        <tbody>
+                        <tbody id="finance-table-body">
                             {% for plan in finance_plans %}
-                            <tr>
+                            <tr data-plan-id="{{ plan.id }}" data-client-id="{{ plan.client_id }}" data-year="{{ plan.plan_year }}" data-month="{{ plan.month_name or '' }}" data-planned="{{ plan.planned_amount }}" data-actual="{{ plan.actual_amount }}" data-date="{{ plan.payment_date or '' }}">
                                 <td><a href="/client/{{ plan.client_id }}" class="fw-bold text-decoration-none text-dark">🏢 {{ plan.client_name }}</a></td>
                                 <td><span class="badge badge-soft-secondary">📍 {{ plan.country }}</span></td>
-                                <td class="text-center"><span class="badge {% if plan.plan_year == 2027 %}bg-primary{% else %}bg-secondary-subtle text-dark border{% endif %} font-monospace">{{ plan.plan_year }}</span></td>
-                                <td class="text-end fw-bold text-primary">{{ "{:,.2f}".format(plan.planned_amount) }} €</td>
-                                <td><span class="badge bg-light text-dark border px-2">{{ plan.month_name }}</span></td>
-                                <td class="text-end fw-bold text-success">{{ "{:,.2f}".format(plan.actual_amount) }} €</td>
-                                <td class="text-muted small">{{ plan.payment_date }}</td>
+                                <td class="text-center fin-cell-year"><span class="badge {% if plan.plan_year == 2027 %}bg-primary{% else %}bg-secondary-subtle text-dark border{% endif %} font-monospace">{{ plan.plan_year }}</span></td>
+                                <td class="text-end fw-bold text-primary fin-cell-planned">{{ "{:,.2f}".format(plan.planned_amount) }} €</td>
+                                <td class="fin-cell-month"><span class="badge bg-light text-dark border px-2">{{ plan.month_name or '-' }}</span></td>
+                                <td class="text-end fw-bold text-success fin-cell-actual">{{ "{:,.2f}".format(plan.actual_amount) }} €</td>
+                                <td class="text-muted small fin-cell-date">{{ plan.payment_date or '-' }}</td>
                                 <td class="text-center">
-                                    <button class="btn btn-xs btn-outline-secondary py-0 px-1.5 fw-bold btn-edit-finance" 
-                                            data-id="{{ plan.id }}" data-client="{{ plan.client_name }}" data-year="{{ plan.plan_year }}" data-planned="{{ plan.planned_amount }}" data-month="{{ plan.month_name }}" data-actual="{{ plan.actual_amount }}" data-date="{{ plan.payment_date or '' }}">✏ Ред.</button>
+                                    <button type="button" class="btn btn-xs btn-outline-secondary py-0 px-1.5 fw-bold btn-edit-finance" 
+                                            data-id="{{ plan.id }}" data-client="{{ plan.client_name }}" data-year="{{ plan.plan_year }}" data-planned="{{ plan.planned_amount }}" data-month="{{ plan.month_name or '' }}" data-actual="{{ plan.actual_amount }}" data-date="{{ plan.payment_date or '' }}">✏ Ред.</button>
                                 </td>
                             </tr>
                             {% endfor %}
                             {% if not finance_plans %}
-                            <tr>
+                            <tr class="finance-empty-row">
                                 <td colspan="8" class="text-center text-muted py-4">
                                     Записів плану за <strong>{% if finance_year_filter == 'all' %}усі роки{% else %}{{ finance_year_filter }} рік{% endif %}</strong> ще немає. Додайте перший рядок зліва або натисніть <strong>«📋 Перенести план на 2027»</strong>.
                                 </td>
@@ -1375,11 +1291,11 @@
                         <tfoot class="table-light fw-bold border-top text-dark position-sticky bottom-0">
                             <tr>
                                 <td colspan="3" class="text-end text-uppercase">💰 Разом підсумки:</td>
-                                <td class="text-end text-primary fs-6">{{ "{:,.2f}".format(total_planned) }} €</td>
+                                <td class="text-end text-primary fs-6" id="finance-foot-planned">{{ "{:,.2f}".format(total_planned) }} €</td>
                                 <td></td>
-                                <td class="text-end text-success fs-6">{{ "{:,.2f}".format(total_actual) }} €</td>
+                                <td class="text-end text-success fs-6" id="finance-foot-actual">{{ "{:,.2f}".format(total_actual) }} €</td>
                                 <td colspan="2" class="text-center bg-primary-subtle text-primary py-1.5" style="font-size: 0.78rem;">
-                                    Залишилось до виконання: <strong>{{ "{:,.2f}".format(total_remaining) }} €</strong>
+                                    Залишилось до виконання: <strong id="finance-foot-remaining">{{ "{:,.2f}".format(total_remaining) }} €</strong>
                                 </td>
                             </tr>
                         </tfoot>
@@ -1865,6 +1781,8 @@
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <form id="editFinanceForm" method="POST" action="">
+                <input type="hidden" name="current_finance_year" value="{{ finance_year_filter }}">
+                <input type="hidden" name="current_finance_month" value="{{ finance_month_filter }}">
                 <div class="modal-body p-3 bg-light-subtle" style="font-size: 0.85rem;">
                     <div class="row g-2 mb-2">
                         <div class="col-5">
@@ -1990,49 +1908,6 @@
                 <div class="modal-footer bg-light py-2">
                     <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Скасувати</button>
                     <button type="submit" class="btn btn-sm btn-brand fw-bold px-4">Зберегти зміни</button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
-
-<!-- МОДАЛЬНЕ ВІКНО РЕДАГУВАННЯ СТОРІНКИ БЛОКНОТА -->
-<div class="modal fade" id="editNoteModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-lg modal-dialog-centered">
-        <div class="modal-content border-0 shadow">
-            <div class="modal-header bg-dark text-white py-2.5">
-                <h6 class="modal-title fw-bold">✏️ Редагувати сторінку блокнота</h6>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-            </div>
-            <form id="editNoteForm" method="POST" action="">
-                <div class="modal-body p-3 bg-light-subtle">
-                    <div class="notebook-sheet shadow-none border">
-                        <div class="notebook-sheet-header mb-2 d-flex justify-content-between align-items-center">
-                            <span class="text-muted small fw-bold">Виправлення запису</span>
-                            <div class="d-flex align-items-center gap-2">
-                                <select name="tag" id="edit_note_tag" class="form-select form-select-sm py-0 px-2 fw-bold" style="font-size: 0.75rem; width: auto;">
-                                    <option value="📌 Примітка">📌 Примітка</option>
-                                    <option value="💡 Ідея">💡 Ідея</option>
-                                    <option value="📞 Перемовини">📞 Перемовини</option>
-                                    <option value="⚙️ Запчастини">⚙️ Запчастини</option>
-                                    <option value="🔥 Важливо">🔥 Важливо</option>
-                                </select>
-                                <select name="ink_color" id="edit_note_ink_color" class="form-select form-select-sm py-0 px-2 fw-bold" style="font-size: 0.75rem; width: auto;" onchange="updateInkColor(this, 'edit_note_content')">
-                                    <option value="#1e3a8a">🖊️ Синє чорнило</option>
-                                    <option value="#111827">🖋️ Чорна ручка</option>
-                                    <option value="#991b1b">✒️ Червона паста</option>
-                                    <option value="#15803d">🟢 Зелена паста</option>
-                                </select>
-                            </div>
-                        </div>
-
-                        <input type="text" name="title" id="edit_note_title" class="notebook-title-input mb-2" required>
-                        <textarea name="content" id="edit_note_content" class="notebook-textarea" rows="10" required></textarea>
-                    </div>
-                </div>
-                <div class="modal-footer bg-light py-2">
-                    <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Скасувати</button>
-                    <button type="submit" class="btn btn-sm btn-dark fw-bold px-4">💾 Зберегти зміни</button>
                 </div>
             </form>
         </div>
@@ -2468,74 +2343,6 @@
         background-color: #f8f9fa !important;
     }
 
-    .notebook-sheet {
-        position: relative;
-        background-color: #fffdf7 !important;
-        background-image: repeating-linear-gradient(transparent, transparent 31px, #d1d5db 31px, #d1d5db 32px) !important;
-        line-height: 32px !important;
-        padding: 20px 25px 25px 50px !important;
-        border-radius: 6px;
-        border: 1px solid #d1d5db;
-        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.08), -5px 0 0 #e5e7eb;
-    }
-    .notebook-sheet::before {
-        content: '';
-        position: absolute;
-        top: 0;
-        bottom: 0;
-        left: 40px;
-        width: 2px;
-        background-color: #ef4444;
-        opacity: 0.7;
-    }
-    .notebook-sheet-header {
-        border-bottom: 2px solid #9ca3af;
-        padding-bottom: 4px;
-        font-family: 'Neucha', cursive, sans-serif !important;
-    }
-    .notebook-title-input {
-        width: 100% !important;
-        background: transparent !important;
-        border: none !important;
-        border-bottom: 1px dashed #9ca3af !important;
-        outline: none !important;
-        font-family: 'Neucha', cursive !important;
-        font-size: 1.3rem !important;
-        font-weight: bold !important;
-        color: #111827 !important;
-        padding: 2px 0 !important;
-    }
-    .notebook-textarea {
-        width: 100% !important;
-        background: transparent !important;
-        border: none !important;
-        outline: none !important;
-        resize: vertical !important;
-        font-family: 'Caveat', cursive !important;
-        font-size: 1.55rem !important;
-        font-weight: 600 !important;
-        line-height: 32px !important;
-        color: #1e3a8a;
-        padding: 4px 0 0 0 !important;
-        box-shadow: none !important;
-    }
-    .notebook-saved-sheet {
-        padding: 15px 15px 15px 42px !important;
-        min-height: 230px;
-    }
-    .notebook-saved-sheet::before {
-        left: 32px;
-    }
-    .notebook-saved-text {
-        font-family: 'Caveat', cursive !important;
-        font-size: 1.45rem !important;
-        font-weight: 600 !important;
-        line-height: 32px !important;
-        white-space: pre-wrap !important;
-        text-align: left !important;
-        margin: 0 !important;
-        padding: 0 !important;
-    }
 </style>
 
 <script>
@@ -2553,23 +2360,8 @@ let tasksYear = new Date().getFullYear();
 let tasksMonth = new Date().getMonth();
 const monthNames = ["Січень", "Лютий", "Березень", "Квітень", "Травень", "Червень", "Липень", "Серпень", "Вересень", "Жовтень", "Листопад", "Грудень"];
 
-function updateInkColor(selectEl, textareaId) {
-    const area = document.getElementById(textareaId);
-    if (area) { area.style.color = selectEl.value; }
-}
-
-function openEditNoteModal(id, title, content, tag, inkColor) {
-    const form = document.getElementById('editNoteForm');
-    form.action = `/edit_note/${id}`;
-    document.getElementById('edit_note_title').value = title;
-    const contentArea = document.getElementById('edit_note_content');
-    contentArea.value = content;
-    contentArea.style.color = inkColor;
-    document.getElementById('edit_note_tag').value = tag;
-    document.getElementById('edit_note_ink_color').value = inkColor;
-    const modal = new bootstrap.Modal(document.getElementById('editNoteModal'));
-    modal.show();
-}
+const currentFinanceYearFilter = {{ (finance_year_filter or '2026') | tojson | safe }};
+const currentFinanceMonthFilter = {{ (finance_month_filter or '') | tojson | safe }};
 
 function updateTasksDesktopBadges() {
     const today = new Date().toISOString().split('T')[0];
@@ -2791,8 +2583,9 @@ function exportFilteredExcel() {
 
 function switchWindow(targetWinId) {
     document.querySelectorAll('.crm-window').forEach(win => win.style.display = 'none');
-    document.getElementById('window-' + targetWinId).style.display = 'block';
-    ['today-win', 'calendar-win', 'all-win', 'finance-win', 'abc-win', 'tasks-win', 'demand-win', 'notepad-win'].forEach(id => {
+    const targetEl = document.getElementById('window-' + targetWinId);
+    if (targetEl) targetEl.style.display = 'block';
+    ['today-win', 'calendar-win', 'all-win', 'finance-win', 'abc-win', 'tasks-win', 'demand-win', 'reports-win'].forEach(id => {
         let btn = document.getElementById('btn-' + id);
         if (btn) btn.className = "btn btn-sm btn-outline-secondary fw-semibold px-3";
     });
@@ -2808,7 +2601,10 @@ function switchWindow(targetWinId) {
         }
         else if(targetWinId === 'tasks-win') activeBtn.className = "btn btn-sm btn-dark text-white fw-bold px-3 shadow-sm";
         else if(targetWinId === 'demand-win') activeBtn.className = "btn btn-sm btn-danger fw-bold px-3 shadow-sm";
-        else if(targetWinId === 'notepad-win') activeBtn.className = "btn btn-sm btn-warning text-dark fw-bold px-3 shadow-sm border border-dark";
+        else if(targetWinId === 'reports-win') {
+            activeBtn.className = "btn btn-sm btn-warning text-dark fw-bold px-3 shadow-sm border border-dark";
+            renderDemandReports();
+        }
     }
 }
 
@@ -3010,52 +2806,322 @@ function syncClientId() {
     document.getElementById('real_client_id').value = foundId;
 }
 
-document.addEventListener('DOMContentLoaded', function() {
-    const editButtons = document.querySelectorAll('.btn-edit-finance');
-    const editModalEl = document.getElementById('editFinanceModal');
-    let editModal = null;
-    if (editModalEl) {
-        editModal = new bootstrap.Modal(editModalEl);
+function showFinanceSaveToast(msg) {
+    const toast = document.getElementById('finance-save-toast');
+    if (!toast) return;
+    toast.innerText = msg;
+    toast.style.display = 'inline-block';
+    clearTimeout(window._finToastTimer);
+    window._finToastTimer = setTimeout(() => { toast.style.display = 'none'; }, 2400);
+}
+
+function fmtEur(val) {
+    return (Number(val) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+}
+
+function financeMatchesActiveFilter(planYear, monthName) {
+    if (currentFinanceYearFilter && currentFinanceYearFilter !== 'all' && String(planYear) !== String(currentFinanceYearFilter)) {
+        return false;
+    }
+    if (currentFinanceMonthFilter && String(monthName || '') !== String(currentFinanceMonthFilter)) {
+        return false;
+    }
+    return true;
+}
+
+function recalculateFinanceTotals() {
+    const rows = document.querySelectorAll('#finance-table-body tr[data-plan-id]');
+    let sumPlanned = 0;
+    let sumActual = 0;
+    rows.forEach(tr => {
+        sumPlanned += parseFloat(tr.getAttribute('data-planned') || '0') || 0;
+        sumActual += parseFloat(tr.getAttribute('data-actual') || '0') || 0;
+    });
+    const sumRemaining = sumPlanned - sumActual;
+    const setT = (id, txt) => { const el = document.getElementById(id); if (el) el.innerText = txt; };
+    setT('finance-foot-planned', fmtEur(sumPlanned));
+    setT('finance-foot-actual', fmtEur(sumActual));
+    setT('finance-foot-remaining', fmtEur(sumRemaining));
+    setT('kpi-top-planned', fmtEur(sumPlanned));
+    setT('kpi-top-actual', fmtEur(sumActual));
+    setT('kpi-top-remaining', fmtEur(sumRemaining));
+}
+
+function syncAbcSalesDataRecord(plan, removedId = null) {
+    if (removedId !== null) {
+        const idx = abcSalesData.findIndex(x => Number(x.id) === Number(removedId));
+        if (idx >= 0) abcSalesData.splice(idx, 1);
+        return;
+    }
+    if (!plan) return;
+    const idx = abcSalesData.findIndex(x => Number(x.id) === Number(plan.id));
+    const entry = {
+        id: Number(plan.id),
+        client_id: Number(plan.client_id),
+        month_name: plan.month_name || '',
+        plan_year: Number(plan.plan_year || 2026),
+        planned_amount: Number(plan.planned_amount || 0),
+        actual_amount: Number(plan.actual_amount || 0)
+    };
+    if (idx >= 0) abcSalesData[idx] = entry;
+    else abcSalesData.push(entry);
+}
+
+function applyPlanDataToRow(tr, plan) {
+    if (!tr || !plan) return;
+    const yr = Number(plan.plan_year || 2026);
+    const mName = (plan.month_name && plan.month_name !== '-') ? plan.month_name : '';
+    const pAmt = Number(plan.planned_amount || 0);
+    const aAmt = Number(plan.actual_amount || 0);
+    const pDate = (plan.payment_date && plan.payment_date !== '-') ? plan.payment_date : '';
+
+    tr.setAttribute('data-year', String(yr));
+    tr.setAttribute('data-month', mName);
+    tr.setAttribute('data-planned', String(pAmt));
+    tr.setAttribute('data-actual', String(aAmt));
+    tr.setAttribute('data-date', pDate);
+
+    const yrCell = tr.querySelector('.fin-cell-year');
+    if (yrCell) {
+        const badgeCls = yr === 2027 ? 'bg-primary' : 'bg-secondary-subtle text-dark border';
+        yrCell.innerHTML = `<span class="badge ${badgeCls} font-monospace">${yr}</span>`;
+    }
+    const pCell = tr.querySelector('.fin-cell-planned');
+    if (pCell) pCell.innerText = fmtEur(pAmt);
+    const mCell = tr.querySelector('.fin-cell-month');
+    if (mCell) mCell.innerHTML = `<span class="badge bg-light text-dark border px-2">${escapeHtmlAbc(mName || '-')}</span>`;
+    const aCell = tr.querySelector('.fin-cell-actual');
+    if (aCell) aCell.innerText = fmtEur(aAmt);
+    const dCell = tr.querySelector('.fin-cell-date');
+    if (dCell) dCell.innerText = pDate || '-';
+
+    const btn = tr.querySelector('.btn-edit-finance');
+    if (btn) {
+        btn.setAttribute('data-year', String(yr));
+        btn.setAttribute('data-planned', String(pAmt));
+        btn.setAttribute('data-month', mName);
+        btn.setAttribute('data-actual', String(aAmt));
+        btn.setAttribute('data-date', pDate);
     }
 
-    editButtons.forEach(btn => {
-        btn.addEventListener('click', function() {
-            const planId = this.getAttribute('data-id');
-            const clientName = this.getAttribute('data-client');
-            const planned = this.getAttribute('data-planned');
-            const planYear = this.getAttribute('data-year') || '2026';
-            const month = this.getAttribute('data-month');
-            const actual = this.getAttribute('data-actual');
-            const date = this.getAttribute('data-date');
+    tr.classList.add('table-success');
+    setTimeout(() => tr.classList.remove('table-success'), 1400);
+}
 
+function buildFinanceRowElement(plan) {
+    const yr = Number(plan.plan_year || 2026);
+    const mName = (plan.month_name && plan.month_name !== '-') ? plan.month_name : '';
+    const pAmt = Number(plan.planned_amount || 0);
+    const aAmt = Number(plan.actual_amount || 0);
+    const pDate = (plan.payment_date && plan.payment_date !== '-') ? plan.payment_date : '';
+    const badgeCls = yr === 2027 ? 'bg-primary' : 'bg-secondary-subtle text-dark border';
+
+    const tr = document.createElement('tr');
+    tr.setAttribute('data-plan-id', String(plan.id));
+    tr.setAttribute('data-client-id', String(plan.client_id));
+    tr.setAttribute('data-year', String(yr));
+    tr.setAttribute('data-month', mName);
+    tr.setAttribute('data-planned', String(pAmt));
+    tr.setAttribute('data-actual', String(aAmt));
+    tr.setAttribute('data-date', pDate);
+    tr.innerHTML = `
+        <td><a href="/client/${plan.client_id}" class="fw-bold text-decoration-none text-dark">🏢 ${escapeHtmlAbc(plan.client_name)}</a></td>
+        <td><span class="badge badge-soft-secondary">📍 ${escapeHtmlAbc(plan.country || '-')}</span></td>
+        <td class="text-center fin-cell-year"><span class="badge ${badgeCls} font-monospace">${yr}</span></td>
+        <td class="text-end fw-bold text-primary fin-cell-planned">${fmtEur(pAmt)}</td>
+        <td class="fin-cell-month"><span class="badge bg-light text-dark border px-2">${escapeHtmlAbc(mName || '-')}</span></td>
+        <td class="text-end fw-bold text-success fin-cell-actual">${fmtEur(aAmt)}</td>
+        <td class="text-muted small fin-cell-date">${escapeHtmlAbc(pDate || '-')}</td>
+        <td class="text-center">
+            <button type="button" class="btn btn-xs btn-outline-secondary py-0 px-1.5 fw-bold btn-edit-finance"
+                    data-id="${plan.id}" data-client="${escapeHtmlAbc(plan.client_name)}" data-year="${yr}" data-planned="${pAmt}" data-month="${escapeHtmlAbc(mName)}" data-actual="${aAmt}" data-date="${escapeHtmlAbc(pDate)}">✏ Ред.</button>
+        </td>`;
+    return tr;
+}
+
+function ensureFinanceEmptyRowIfNeeded() {
+    const tbody = document.getElementById('finance-table-body');
+    if (!tbody) return;
+    if (tbody.querySelectorAll('tr[data-plan-id]').length === 0 && !tbody.querySelector('.finance-empty-row')) {
+        const emptyTr = document.createElement('tr');
+        emptyTr.className = 'finance-empty-row';
+        emptyTr.innerHTML = `<td colspan="8" class="text-center text-muted py-4">Записів плану за обраним фільтром немає.</td>`;
+        tbody.appendChild(emptyTr);
+    }
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    const editModalEl = document.getElementById('editFinanceModal');
+    let editModal = editModalEl ? new bootstrap.Modal(editModalEl) : null;
+    const editForm = document.getElementById('editFinanceForm');
+    const addForm = document.getElementById('addFinanceForm');
+    const finTbody = document.getElementById('finance-table-body');
+    let activeEditPlanId = null;
+
+    // Делегування кліку (працює також для щойно доданих рядків без перезавантаження)
+    if (finTbody) {
+        finTbody.addEventListener('click', function(e) {
+            const btn = e.target.closest('.btn-edit-finance');
+            if (!btn) return;
+            const planId = btn.getAttribute('data-id');
+            const clientName = btn.getAttribute('data-client') || '';
+            const planned = btn.getAttribute('data-planned') || '0';
+            const planYear = btn.getAttribute('data-year') || '2026';
+            const month = btn.getAttribute('data-month') || '';
+            const actual = btn.getAttribute('data-actual') || '0';
+            const rawDate = btn.getAttribute('data-date') || '';
+            const cleanDate = (rawDate && rawDate !== '-') ? rawDate : '';
+
+            activeEditPlanId = planId;
             document.getElementById('edit_finance_client_name').innerText = clientName;
             if (document.getElementById('edit_plan_year')) document.getElementById('edit_plan_year').value = planYear;
             document.getElementById('edit_planned_amount').value = planned;
-            document.getElementById('edit_month_name').value = month;
+            const monthSel = document.getElementById('edit_month_name');
+            if (monthSel) {
+                monthSel.value = month;
+                if (!monthSel.value && monthSel.options.length > 0) monthSel.selectedIndex = 0;
+            }
             document.getElementById('edit_actual_amount').value = actual;
-            document.getElementById('edit_payment_date').value = date;
+            document.getElementById('edit_payment_date').value = cleanDate;
 
-            const form = document.getElementById('editFinanceForm');
-            form.action = `/edit_finance_plan/${planId}`;
+            if (editForm) editForm.action = `/edit_finance_plan/${planId}`;
 
             const deleteBtn = document.getElementById('btn_delete_finance');
             if (deleteBtn) {
                 deleteBtn.onclick = function() {
-                    if (confirm(`Ви дійсно бажаєте видалити плановий запис для ${clientName}?`)) {
-                        const delForm = document.createElement('form');
-                        delForm.method = 'POST';
-                        delForm.action = `/delete_finance_plan/${planId}`;
-                        document.body.appendChild(delForm);
-                        delForm.submit();
-                    }
+                    if (!confirm(`Ви дійсно бажаєте видалити плановий запис для ${clientName}?`)) return;
+                    const fd = new FormData();
+                    fd.append('current_finance_year', currentFinanceYearFilter);
+                    fd.append('current_finance_month', currentFinanceMonthFilter);
+                    fetch(`/delete_finance_plan/${planId}`, {
+                        method: 'POST',
+                        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                        body: fd
+                    })
+                    .then(r => r.json())
+                    .then(data => {
+                        if (data.success) {
+                            const row = finTbody.querySelector(`tr[data-plan-id="${planId}"]`);
+                            if (row) row.remove();
+                            syncAbcSalesDataRecord(null, planId);
+                            recalculateFinanceTotals();
+                            ensureFinanceEmptyRowIfNeeded();
+                            if (editModal) editModal.hide();
+                            showFinanceSaveToast('✔ Запис видалено');
+                        } else {
+                            alert(data.message || 'Не вдалося видалити запис.');
+                        }
+                    })
+                    .catch(() => alert('Помилка з\'єднання при видаленні запису.'));
                 };
             }
 
-            if (editModal) {
-                editModal.show();
-            }
+            if (editModal) editModal.show();
         });
-    });
+    }
+
+    // AJAX-збереження змін у модальному вікні (БЕЗ перезавантаження сторінки)
+    if (editForm) {
+        editForm.addEventListener('submit', function(e) {
+            e.preventDefault();
+            const submitBtn = editForm.querySelector('button[type="submit"]');
+            if (submitBtn) submitBtn.disabled = true;
+
+            fetch(editForm.action, {
+                method: 'POST',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                body: new FormData(editForm)
+            })
+            .then(r => r.json())
+            .then(data => {
+                if (submitBtn) submitBtn.disabled = false;
+                if (data.success && data.plan) {
+                    const p = data.plan;
+                    const row = finTbody ? finTbody.querySelector(`tr[data-plan-id="${p.id}"]`) : null;
+                    if (row) {
+                        if (financeMatchesActiveFilter(p.plan_year, p.month_name)) {
+                            applyPlanDataToRow(row, p);
+                            showFinanceSaveToast('✔ Зміни збережено');
+                        } else {
+                            row.remove();
+                            ensureFinanceEmptyRowIfNeeded();
+                            showFinanceSaveToast(`✔ Перенесено у ${p.plan_year} (${p.month_name || 'без місяця'})`);
+                        }
+                    }
+                    syncAbcSalesDataRecord(p);
+                    recalculateFinanceTotals();
+                    if (editModal) editModal.hide();
+                } else {
+                    alert(data.message || 'Не вдалося зберегти зміни.');
+                }
+            })
+            .catch(() => {
+                if (submitBtn) submitBtn.disabled = false;
+                alert('Помилка з\'єднання при збереженні.');
+            });
+        });
+    }
+
+    // AJAX-додавання нового рядка плану (БЕЗ перезавантаження сторінки та без скидання фільтра)
+    if (addForm) {
+        addForm.addEventListener('submit', function(e) {
+            e.preventDefault();
+            syncClientId();
+            const cid = (document.getElementById('real_client_id')?.value || '').trim();
+            if (!cid) {
+                alert('Оберіть клієнта зі списку підказок!');
+                document.getElementById('client_search_input')?.focus();
+                return;
+            }
+            const submitBtn = addForm.querySelector('button[type="submit"]');
+            if (submitBtn) submitBtn.disabled = true;
+
+            fetch(addForm.action, {
+                method: 'POST',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                body: new FormData(addForm)
+            })
+            .then(r => r.json())
+            .then(data => {
+                if (submitBtn) submitBtn.disabled = false;
+                if (data.success && data.plan) {
+                    const p = data.plan;
+                    if (finTbody && financeMatchesActiveFilter(p.plan_year, p.month_name)) {
+                        const emptyRow = finTbody.querySelector('.finance-empty-row');
+                        if (emptyRow) emptyRow.remove();
+                        const existingRow = finTbody.querySelector(`tr[data-plan-id="${p.id}"]`);
+                        if (existingRow) {
+                            applyPlanDataToRow(existingRow, p);
+                        } else {
+                            const newTr = buildFinanceRowElement(p);
+                            finTbody.prepend(newTr);
+                            newTr.classList.add('table-success');
+                            setTimeout(() => newTr.classList.remove('table-success'), 1400);
+                        }
+                        showFinanceSaveToast(data.updated_existing ? '✔ Показник оновлено' : '✔ Рядок додано');
+                    } else {
+                        showFinanceSaveToast(`✔ Збережено у ${p.plan_year} (${p.month_name || ''})`);
+                    }
+                    syncAbcSalesDataRecord(p);
+                    recalculateFinanceTotals();
+                    document.getElementById('client_search_input').value = '';
+                    document.getElementById('real_client_id').value = '';
+                    const plannedInp = addForm.querySelector('input[name="planned_amount"]');
+                    if (plannedInp) plannedInp.value = '';
+                    const actualInp = addForm.querySelector('input[name="actual_amount"]');
+                    if (actualInp) actualInp.value = '0';
+                    const payDateInp = addForm.querySelector('input[name="payment_date"]');
+                    if (payDateInp) payDateInp.value = '';
+                } else {
+                    alert(data.message || 'Не вдалося додати показник.');
+                }
+            })
+            .catch(() => {
+                if (submitBtn) submitBtn.disabled = false;
+                alert('Помилка з\'єднання при додаванні.');
+            });
+        });
+    }
 });
 
 
@@ -3836,22 +3902,14 @@ function resetLostDemandFilters() {
 function switchDemandSubTab(tab) {
     const journalPane = document.getElementById('demand-subtab-journal');
     const top10Pane = document.getElementById('demand-subtab-top10');
-    const reportsPane = document.getElementById('demand-subtab-reports');
     const btnJournal = document.getElementById('btn-demand-sub-journal');
     const btnTop10 = document.getElementById('btn-demand-sub-top10');
-    const btnReports = document.getElementById('btn-demand-sub-reports');
 
     if (journalPane) journalPane.style.display = (tab === 'journal') ? 'block' : 'none';
     if (top10Pane) top10Pane.style.display = (tab === 'top10') ? 'block' : 'none';
-    if (reportsPane) reportsPane.style.display = (tab === 'reports') ? 'block' : 'none';
 
     if (btnJournal) btnJournal.className = (tab === 'journal') ? 'btn btn-sm btn-light text-dark fw-bold px-3 py-1 shadow-xs' : 'btn btn-sm btn-outline-light fw-semibold px-3 py-1';
     if (btnTop10) btnTop10.className = (tab === 'top10') ? 'btn btn-sm btn-danger text-white fw-bold px-3 py-1 shadow-xs' : 'btn btn-sm btn-outline-light fw-semibold px-3 py-1';
-    if (btnReports) btnReports.className = (tab === 'reports') ? 'btn btn-sm btn-warning text-dark fw-bold px-3 py-1 shadow-xs' : 'btn btn-sm btn-outline-warning fw-semibold px-3 py-1';
-
-    if (tab === 'reports') {
-        renderDemandReports();
-    }
 }
 
 let repCharts = { monthly: null, countries: null, groups: null, clients: null };
@@ -4587,7 +4645,7 @@ window.onload = function() {
     else if(urlParams.get('tab') === 'finance' || urlParams.get('finance_month') !== null || urlParams.get('finance_year') !== null) { switchWindow('finance-win'); } 
     else if(urlParams.get('tab') === 'abc') { switchWindow('abc-win'); } 
     else if(urlParams.get('tab') === 'demand') { switchWindow('demand-win'); } 
-    else if(urlParams.get('tab') === 'notepad') { switchWindow('notepad-win'); } 
+    else if(urlParams.get('tab') === 'reports') { switchWindow('reports-win'); } 
     else { switchWindow('all-win'); }
 };
 </script>
