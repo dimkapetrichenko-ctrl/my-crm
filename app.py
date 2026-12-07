@@ -877,6 +877,77 @@ def style_excel_worksheet(ws, header_fill_hex="1F2937", currency_cols=None, pct_
         ws.column_dimensions[col_letter].width = min(max(max_len + 4, 11), 42)
 
 
+def add_excel_bar_chart(
+    target_ws, anchor, title, data_ws, cat_col, val_cols,
+    min_row=2, max_row=2, chart_type="col", grouping="clustered",
+    colors=None, width=16.5, height=9.5, y_title="EUR"
+):
+    """Додає охайну редаговану стовпчикову/горизонтальну діаграму Excel."""
+    if max_row < min_row or not val_cols:
+        return None
+    from openpyxl.chart import BarChart, Reference
+
+    chart = BarChart()
+    chart.type = chart_type
+    chart.style = 10
+    chart.grouping = grouping
+    if grouping == "stacked":
+        chart.overlap = 100
+    chart.title = title
+    chart.y_axis.title = y_title if chart_type == "col" else None
+    chart.x_axis.title = y_title if chart_type == "bar" else None
+    chart.width = width
+    chart.height = height
+    chart.legend.position = "t" if len(val_cols) > 1 else "r"
+    if len(val_cols) == 1:
+        chart.legend = None
+
+    cats = Reference(data_ws, min_col=cat_col, min_row=min_row, max_row=max_row)
+    for idx, col_idx in enumerate(val_cols):
+        data_ref = Reference(data_ws, min_col=col_idx, min_row=1, max_row=max_row)
+        chart.add_data(data_ref, titles_from_data=True)
+        if colors and idx < len(colors) and chart.series:
+            chart.series[-1].graphicalProperties.solidFill = colors[idx]
+            chart.series[-1].graphicalProperties.line.solidFill = colors[idx]
+
+    chart.set_categories(cats)
+    chart.y_axis.majorGridlines = chart.y_axis.majorGridlines
+    target_ws.add_chart(chart, anchor)
+    return chart
+
+
+def add_excel_pie_chart(
+    target_ws, anchor, title, data_ws, cat_col, val_col,
+    min_row=2, max_row=2, doughnut=True, width=15.0, height=9.5
+):
+    """Додає кругову або кільцеву діаграму Excel із підписами часток (%)."""
+    if max_row < min_row:
+        return None
+    from openpyxl.chart import PieChart, DoughnutChart, Reference
+    from openpyxl.chart.label import DataLabelList
+
+    chart = DoughnutChart() if doughnut else PieChart()
+    chart.style = 10
+    chart.title = title
+    chart.width = width
+    chart.height = height
+    chart.legend.position = "r"
+
+    data_ref = Reference(data_ws, min_col=val_col, min_row=1, max_row=max_row)
+    cats_ref = Reference(data_ws, min_col=cat_col, min_row=min_row, max_row=max_row)
+    chart.add_data(data_ref, titles_from_data=True)
+    chart.set_categories(cats_ref)
+
+    chart.dataLabels = DataLabelList()
+    chart.dataLabels.showPercent = True
+    chart.dataLabels.showVal = False
+    chart.dataLabels.showCatName = False
+    chart.dataLabels.showSerName = False
+
+    target_ws.add_chart(chart, anchor)
+    return chart
+
+
 def login_required(f):
     from functools import wraps
     @wraps(f)
@@ -2443,6 +2514,11 @@ def export_lost_demand_excel():
             int_cols={2, 3},
             total_row_idx=5
         )
+        if total_val_all > 0:
+            add_excel_pie_chart(
+                ws_sum, 'G2', 'Структура упущеної вигоди (Каталог MAYER / Склад UA)',
+                ws_sum, cat_col=1, val_col=4, min_row=2, max_row=4, doughnut=True, width=15.5, height=9.5
+            )
 
         # Аркуш 3: Аналітика за групами запчастин
         ws_grp = wb.create_sheet(title='За групами запчастин')
@@ -2480,6 +2556,12 @@ def export_lost_demand_excel():
             int_cols={2, 3, 6},
             total_row_idx=len(sorted_grps) + 2
         )
+        if sorted_grps and total_val_all > 0:
+            add_excel_bar_chart(
+                ws_grp, 'I2', 'Упущена вигода за групами запчастин (EUR)',
+                ws_grp, cat_col=1, val_cols=[4, 7], min_row=2, max_row=1 + min(len(sorted_grps), 12),
+                chart_type="bar", grouping="clustered", colors=["DC2626", "F59E0B"], width=18.0, height=11.0
+            )
 
     output.seek(0)
     return send_file(
@@ -3639,7 +3721,7 @@ def export_lost_demand_report_excel():
         if 'Sheet' in wb.sheetnames:
             del wb['Sheet']
 
-        ws0 = wb.create_sheet(title='Зведений звіт')
+        ws0 = wb.create_sheet(title='Дашборд і Зведення')
         ws0.append(['Показник', 'Значення', 'Примітка'])
         period_lbl = f"{date_from or 'початок'} — {date_to or 'сьогодні'}"
         ws0.append(['Період звіту', period_lbl, f"Країна: {country_f or 'усі'} | Група: {part_group_f or 'усі'}"])
@@ -3652,13 +3734,21 @@ def export_lost_demand_report_excel():
         ws0.append(['Є в каталозі MAYER (Так), EUR', in_cat_val, f"{round(in_cat_val / total_lost * 100, 1) if total_lost else 0}% упущеної вигоди"])
         ws0.append(['Немає в каталозі MAYER (Ні), EUR', not_cat_val, f"{round(not_cat_val / total_lost * 100, 1) if total_lost else 0}% упущеної вигоди"])
         style_excel_worksheet(ws0, header_fill_hex="0F172A")
+        ws0.column_dimensions['A'].width = 40
+        ws0.column_dimensions['B'].width = 16
+        ws0.column_dimensions['C'].width = 38
+        ws0.column_dimensions['D'].width = 3
+        for r_eur in (3, 4, 5, 7, 8):
+            ws0.cell(row=r_eur, column=2).number_format = '#,##0.00'
+        ws0.cell(row=6, column=2).number_format = '0.0'
 
         ws1 = wb.create_sheet(title='За групами запчастин')
         ws1.append(['Група запчастин', 'Запитів', 'К-сть шт.', 'Упущена вигода, EUR', 'Частка, %', 'Є в MAYER, EUR', 'Немає в MAYER, EUR'])
         grp_map = {}
         for x in ld_items:
             grp_map.setdefault(x['part_group'], []).append(x)
-        for g_name, g_list in sorted(grp_map.items(), key=lambda kv: (-sum(i['lost_value'] for i in kv[1]), kv[0])):
+        sorted_grps_rep = sorted(grp_map.items(), key=lambda kv: (-sum(i['lost_value'] for i in kv[1]), kv[0]))
+        for g_name, g_list in sorted_grps_rep:
             gv = round(sum(i['lost_value'] for i in g_list), 2)
             ws1.append([
                 g_name, len(g_list), sum(i['quantity'] for i in g_list), gv,
@@ -3667,7 +3757,7 @@ def export_lost_demand_report_excel():
                 round(sum(i['lost_value'] for i in g_list if i['in_mayer_catalog'] != 'Так'), 2)
             ])
         ws1.append(['РАЗОМ', len(ld_items), sum(x['quantity'] for x in ld_items), total_lost, 100.0 if total_lost else 0.0, in_cat_val, not_cat_val])
-        style_excel_worksheet(ws1, header_fill_hex="991B1B", currency_cols={4, 6, 7}, pct_cols={5}, int_cols={2, 3}, total_row_idx=len(grp_map) + 2)
+        style_excel_worksheet(ws1, header_fill_hex="991B1B", currency_cols={4, 6, 7}, pct_cols={5}, int_cols={2, 3}, total_row_idx=len(sorted_grps_rep) + 2)
 
         ws2 = wb.create_sheet(title='По клієнтах')
         ws2.append(['Клієнт', 'Країна', 'Інвойсів', 'Продажі (Інвойси), EUR', 'Запитів дефіциту', 'Упущена вигода, EUR', 'Частка втрат, %'])
@@ -3682,11 +3772,12 @@ def export_lost_demand_report_excel():
             cli_map.setdefault(k, {'country': inv['country'], 'inv_cnt': 0, 'sales': 0.0, 'ld_cnt': 0, 'lost': 0.0})
             cli_map[k]['inv_cnt'] += 1
             cli_map[k]['sales'] = round(cli_map[k]['sales'] + inv['goods_amount'], 2)
-        for cname, st in sorted(cli_map.items(), key=lambda kv: (-(kv[1]['lost'] + kv[1]['sales']), kv[0])):
+        sorted_cli_rep = sorted(cli_map.items(), key=lambda kv: (-(kv[1]['lost'] + kv[1]['sales']), kv[0]))
+        for cname, st in sorted_cli_rep:
             tot_c = st['sales'] + st['lost']
             ws2.append([cname, st['country'], st['inv_cnt'], st['sales'], st['ld_cnt'], st['lost'], round(st['lost'] / tot_c * 100, 1) if tot_c > 0 else 0.0])
         ws2.append(['РАЗОМ', '', len(inv_items), total_sales, len(ld_items), total_lost, lost_share])
-        style_excel_worksheet(ws2, header_fill_hex="1E3A5F", currency_cols={4, 6}, pct_cols={7}, int_cols={3, 5}, total_row_idx=len(cli_map) + 2)
+        style_excel_worksheet(ws2, header_fill_hex="1E3A5F", currency_cols={4, 6}, pct_cols={7}, int_cols={3, 5}, total_row_idx=len(sorted_cli_rep) + 2)
 
         ws3 = wb.create_sheet(title='По країнах')
         ws3.append(['Країна', 'Інвойсів', 'Продажі (Інвойси), EUR', 'Запитів дефіциту', 'К-сть шт.', 'Упущена вигода, EUR', 'Частка втрат, %'])
@@ -3702,17 +3793,19 @@ def export_lost_demand_report_excel():
             ctry_map.setdefault(k, {'inv_cnt': 0, 'sales': 0.0, 'ld_cnt': 0, 'qty': 0, 'lost': 0.0})
             ctry_map[k]['inv_cnt'] += 1
             ctry_map[k]['sales'] = round(ctry_map[k]['sales'] + inv['goods_amount'], 2)
-        for cntry, st in sorted(ctry_map.items(), key=lambda kv: (-kv[1]['lost'], -kv[1]['sales'])):
+        sorted_ctry_rep = sorted(ctry_map.items(), key=lambda kv: (-kv[1]['lost'], -kv[1]['sales']))
+        for cntry, st in sorted_ctry_rep:
             ws3.append([cntry, st['inv_cnt'], st['sales'], st['ld_cnt'], st['qty'], st['lost'], round(st['lost'] / total_lost * 100, 1) if total_lost else 0.0])
         ws3.append(['РАЗОМ', len(inv_items), total_sales, len(ld_items), sum(x['quantity'] for x in ld_items), total_lost, 100.0 if total_lost else 0.0])
-        style_excel_worksheet(ws3, header_fill_hex="1E293B", currency_cols={3, 6}, pct_cols={7}, int_cols={2, 4, 5}, total_row_idx=len(ctry_map) + 2)
+        style_excel_worksheet(ws3, header_fill_hex="1E293B", currency_cols={3, 6}, pct_cols={7}, int_cols={2, 4, 5}, total_row_idx=len(sorted_ctry_rep) + 2)
 
         ws4 = wb.create_sheet(title='По брендах')
         ws4.append(['Бренд', 'Запитів', 'К-сть шт.', 'Упущена вигода, EUR', 'Частка, %', 'Є в MAYER, EUR', 'Немає в MAYER, EUR'])
         br_map = {}
         for x in ld_items:
             br_map.setdefault(x['brand'], []).append(x)
-        for bname, blist in sorted(br_map.items(), key=lambda kv: (-sum(i['lost_value'] for i in kv[1]), kv[0])):
+        sorted_br_rep = sorted(br_map.items(), key=lambda kv: (-sum(i['lost_value'] for i in kv[1]), kv[0]))
+        for bname, blist in sorted_br_rep:
             bv = round(sum(i['lost_value'] for i in blist), 2)
             ws4.append([
                 bname, len(blist), sum(i['quantity'] for i in blist), bv,
@@ -3721,7 +3814,7 @@ def export_lost_demand_report_excel():
                 round(sum(i['lost_value'] for i in blist if i['in_mayer_catalog'] != 'Так'), 2)
             ])
         ws4.append(['РАЗОМ', len(ld_items), sum(x['quantity'] for x in ld_items), total_lost, 100.0 if total_lost else 0.0, in_cat_val, not_cat_val])
-        style_excel_worksheet(ws4, header_fill_hex="7C2D12", currency_cols={4, 6, 7}, pct_cols={5}, int_cols={2, 3}, total_row_idx=len(br_map) + 2)
+        style_excel_worksheet(ws4, header_fill_hex="7C2D12", currency_cols={4, 6, 7}, pct_cols={5}, int_cols={2, 3}, total_row_idx=len(sorted_br_rep) + 2)
 
         ws5 = wb.create_sheet(title='По місяцях')
         ws5.append(['Місяць', 'Інвойсів', 'Продажі (Інвойси), EUR', 'Запитів дефіциту', 'К-сть шт.', 'Упущена вигода, EUR'])
@@ -3737,10 +3830,11 @@ def export_lost_demand_report_excel():
             m_map.setdefault(k, {'inv_cnt': 0, 'sales': 0.0, 'ld_cnt': 0, 'qty': 0, 'lost': 0.0})
             m_map[k]['inv_cnt'] += 1
             m_map[k]['sales'] = round(m_map[k]['sales'] + inv['goods_amount'], 2)
-        for m_k, st in sorted(m_map.items()):
+        sorted_m_rep = sorted(m_map.items())
+        for m_k, st in sorted_m_rep:
             ws5.append([m_k, st['inv_cnt'], st['sales'], st['ld_cnt'], st['qty'], st['lost']])
         ws5.append(['РАЗОМ', len(inv_items), total_sales, len(ld_items), sum(x['quantity'] for x in ld_items), total_lost])
-        style_excel_worksheet(ws5, header_fill_hex="0F766E", currency_cols={3, 6}, int_cols={2, 4, 5}, total_row_idx=len(m_map) + 2)
+        style_excel_worksheet(ws5, header_fill_hex="0F766E", currency_cols={3, 6}, int_cols={2, 4, 5}, total_row_idx=len(sorted_m_rep) + 2)
 
         ws6 = wb.create_sheet(title='Інвойси')
         ws6.append(['Дата', '№ Інвойсу', 'Клієнт', 'Країна', 'Товари (у продажі), EUR', 'Доставка (ігнор.), EUR', 'Разом у PDF, EUR', 'Примітка'])
@@ -3749,6 +3843,71 @@ def export_lost_demand_report_excel():
         if inv_items:
             ws6.append(['РАЗОМ', f"Інвойсів: {len(inv_items)}", '', '', total_sales, total_shipping_ignored, round(sum(i['total_amount'] for i in inv_items), 2), ''])
         style_excel_worksheet(ws6, header_fill_hex="166534", currency_cols={5, 6, 7}, total_row_idx=(len(inv_items) + 2 if inv_items else None))
+
+        # --- ВБУДОВАНІ РЕДАГОВАНІ ДІАГРАМИ НА ДАШБОРДІ (WS0) ТА ПРОФІЛЬНИХ АРКУШАХ ---
+        # 1. Динаміка по місяцях: Продажі vs Упущена вигода
+        if sorted_m_rep:
+            m_end = 1 + len(sorted_m_rep)
+            add_excel_bar_chart(
+                ws0, 'A11', 'Динаміка по місяцях: Продажі (Інвойси) vs Упущена вигода (EUR)',
+                ws5, cat_col=1, val_cols=[3, 6], min_row=2, max_row=m_end,
+                chart_type="col", grouping="clustered", colors=["16A34A", "DC2626"], width=18.0, height=10.5
+            )
+            add_excel_bar_chart(
+                ws5, 'H2', 'Динаміка по місяцях: Продажі vs Упущена вигода (EUR)',
+                ws5, cat_col=1, val_cols=[3, 6], min_row=2, max_row=m_end,
+                chart_type="col", grouping="clustered", colors=["16A34A", "DC2626"], width=18.0, height=10.5
+            )
+
+        # 2. Упущена вигода по країнах (тільки країни з втратами > 0, ТОП-10)
+        ctry_with_lost = [c for c in sorted_ctry_rep if c[1]['lost'] > 0]
+        if ctry_with_lost:
+            c_end = 1 + min(len(ctry_with_lost), 10)
+            add_excel_pie_chart(
+                ws0, 'E11', 'Упущена вигода по країнах (EUR)',
+                ws3, cat_col=1, val_col=6, min_row=2, max_row=c_end, doughnut=True, width=15.5, height=10.5
+            )
+            add_excel_pie_chart(
+                ws3, 'I2', 'Упущена вигода по країнах (EUR)',
+                ws3, cat_col=1, val_col=6, min_row=2, max_row=c_end, doughnut=True, width=16.0, height=10.5
+            )
+
+        # 3. Упущена вигода за групами запчастин (Є в MAYER vs Немає)
+        if sorted_grps_rep and total_lost > 0:
+            g_end = 1 + min(len(sorted_grps_rep), 12)
+            add_excel_bar_chart(
+                ws0, 'A33', 'Упущена вигода за групами запчастин (Є в MAYER vs Немає)',
+                ws1, cat_col=1, val_cols=[6, 7], min_row=2, max_row=g_end,
+                chart_type="bar", grouping="stacked", colors=["16A34A", "F59E0B"], width=18.0, height=11.5
+            )
+            add_excel_bar_chart(
+                ws1, 'I2', 'Групи запчастин: Є в MAYER vs Немає (EUR)',
+                ws1, cat_col=1, val_cols=[6, 7], min_row=2, max_row=g_end,
+                chart_type="bar", grouping="stacked", colors=["16A34A", "F59E0B"], width=18.5, height=11.5
+            )
+
+        # 4. ТОП-10 клієнтів: Продажі vs Упущена вигода
+        if sorted_cli_rep:
+            cli_end = 1 + min(len(sorted_cli_rep), 10)
+            add_excel_bar_chart(
+                ws0, 'E33', 'ТОП-10 клієнтів: Продажі (Інвойси) vs Упущена вигода (EUR)',
+                ws2, cat_col=1, val_cols=[4, 6], min_row=2, max_row=cli_end,
+                chart_type="bar", grouping="clustered", colors=["16A34A", "DC2626"], width=17.5, height=11.5
+            )
+            add_excel_bar_chart(
+                ws2, 'I2', 'ТОП-10 клієнтів: Продажі vs Упущена вигода (EUR)',
+                ws2, cat_col=1, val_cols=[4, 6], min_row=2, max_row=cli_end,
+                chart_type="bar", grouping="clustered", colors=["16A34A", "DC2626"], width=18.0, height=11.5
+            )
+
+        # 5. Профільна діаграма по брендах на аркуші «По брендах»
+        if sorted_br_rep and total_lost > 0:
+            b_end = 1 + min(len(sorted_br_rep), 12)
+            add_excel_bar_chart(
+                ws4, 'I2', 'Упущена вигода по брендах техніки (Є в MAYER vs Немає)',
+                ws4, cat_col=1, val_cols=[6, 7], min_row=2, max_row=b_end,
+                chart_type="bar", grouping="stacked", colors=["16A34A", "F59E0B"], width=17.5, height=10.5
+            )
 
     output.seek(0)
     return send_file(
@@ -4363,22 +4522,50 @@ def export_abc_excel():
             pct_cols={11, 12},
             int_cols={7}
         )
+        ws_abc_detail = writer.sheets['ABC-аналіз клієнтів']
+        ws_abc_sum = writer.sheets['Зведена статистика']
         if mode == 'manual':
             style_excel_worksheet(
-                writer.sheets['Зведена статистика'],
+                ws_abc_sum,
                 header_fill_hex="1E3A5F",
                 currency_cols={5},
                 pct_cols={3, 6},
                 int_cols={2, 4}
             )
+            abc_sum_col = 5
         else:
             style_excel_worksheet(
-                writer.sheets['Зведена статистика'],
+                ws_abc_sum,
                 header_fill_hex="1E3A5F",
                 currency_cols={6},
                 pct_cols={3, 5, 7},
                 int_cols={2, 4}
             )
+            abc_sum_col = 6
+
+        if summary_rows:
+            sum_end = 1 + len(summary_rows)
+            if filtered_grand_total > 0:
+                add_excel_bar_chart(
+                    ws_abc_sum, 'A8', 'Виручка за сегментами ABC (EUR)',
+                    ws_abc_sum, cat_col=1, val_cols=[abc_sum_col], min_row=2, max_row=sum_end,
+                    chart_type="col", grouping="clustered", colors=["16A34A"], width=15.5, height=9.5
+                )
+            if len(summary_source) > 0:
+                add_excel_pie_chart(
+                    ws_abc_sum, 'E8', 'Кількість клієнтів за сегментами ABC',
+                    ws_abc_sum, cat_col=1, val_col=2, min_row=2, max_row=sum_end,
+                    doughnut=True, width=14.5, height=9.5
+                )
+
+        if rows_detail and filtered_grand_total > 0:
+            top_abc_cnt = min(sum(1 for r in rows_detail if (r.get('Сума (EUR)') or 0) > 0), 15)
+            if top_abc_cnt > 0:
+                add_excel_bar_chart(
+                    ws_abc_detail, 'R2', 'ТОП-15 клієнтів за сумою (EUR)',
+                    ws_abc_detail, cat_col=2, val_cols=[9], min_row=2, max_row=1 + top_abc_cnt,
+                    chart_type="bar", grouping="clustered", colors=["2563EB"], width=17.0, height=11.5
+                )
     output.seek(0)
 
     metric_tags = {'actual': 'Fact', 'planned': 'Plan', 'deals': 'Deals', 'combined': 'Combined'}
