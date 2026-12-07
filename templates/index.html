@@ -556,9 +556,12 @@
                         </select>
                     </div>
                     <div class="col-md-2 d-flex gap-1">
-                        <button type="button" class="btn btn-sm btn-outline-secondary px-2" onclick="resetDemandReportFilters()" title="Скинути фільтри звіту">🔄</button>
-                        <button type="button" class="btn btn-sm btn-success fw-bold flex-fill" onclick="exportDemandReportExcel()">
-                            <i class="bi bi-file-earmark-excel"></i> Звіт Excel
+                        <button type="button" class="btn btn-sm btn-outline-secondary px-1.5" onclick="resetDemandReportFilters()" title="Скинути фільтри звіту">🔄</button>
+                        <button type="button" class="btn btn-sm btn-success fw-bold flex-fill px-1.5" onclick="exportDemandReportExcel()" title="Експорт Excel із вбудованими діаграмами та таблицями">
+                            <i class="bi bi-file-earmark-excel"></i> Excel
+                        </button>
+                        <button type="button" class="btn btn-sm btn-danger fw-bold flex-fill px-1.5" onclick="exportDemandReportPdf()" title="Зберегти презентаційний звіт із діаграмами у PDF / Друк">
+                            <i class="bi bi-file-earmark-pdf"></i> PDF
                         </button>
                     </div>
                 </div>
@@ -1333,8 +1336,11 @@
                 <button type="button" class="btn btn-sm btn-outline-secondary" onclick="resetAbcFilters()" title="Скинути фільтри ABC">
                     <i class="bi bi-arrow-counterclockwise"></i> Скинути
                 </button>
-                <button type="button" class="btn btn-sm btn-success fw-bold shadow-xs" onclick="exportAbcExcel()">
-                    <i class="bi bi-file-earmark-excel"></i> Експорт ABC в Excel
+                <button type="button" class="btn btn-sm btn-success fw-bold shadow-xs" onclick="exportAbcExcel()" title="Експорт ABC-аналізу в Excel із вбудованими діаграмами">
+                    <i class="bi bi-file-earmark-excel"></i> Excel (з діаграмами)
+                </button>
+                <button type="button" class="btn btn-sm btn-danger fw-bold shadow-xs" onclick="exportAbcPdf()" title="Зберегти звіт ABC-аналізу у PDF / Друк">
+                    <i class="bi bi-file-earmark-pdf"></i> PDF
                 </button>
             </div>
         </div>
@@ -3701,6 +3707,120 @@ function exportAbcExcel() {
     window.location.href = `/export_abc_excel?${params.toString()}`;
 }
 
+function exportAbcPdf() {
+    renderAbcAnalysis();
+    const modeLabel = currentAbcMode === 'manual' ? 'Ручний (Потенціал)' : 'Авто (Парето)';
+    const metricEl = document.getElementById('abc-metric');
+    const metricLabel = metricEl ? metricEl.options[metricEl.selectedIndex].text : '';
+    const yr = document.getElementById('abc-year')?.value || 'Усі роки';
+    const mo = document.getElementById('abc-month')?.value || 'Усі місяці';
+    const nowStr = new Date().toLocaleString('uk-UA');
+
+    const getT = id => escapeHtmlAbc(document.getElementById(id)?.innerText || '');
+    const barA = document.getElementById('abc-bar-a')?.style.width || '0%';
+    const barB = document.getElementById('abc-bar-b')?.style.width || '0%';
+    const barC = document.getElementById('abc-bar-c')?.style.width || '0%';
+    const barN = document.getElementById('abc-bar-none')?.style.width || '0%';
+
+    // Збираємо очищену копію таблиці ABC (без інтерактивних кнопок +/- і "Картка")
+    const srcRows = document.querySelectorAll('#abc-table-body tr');
+    let tableRowsHtml = '';
+    srcRows.forEach(tr => {
+        const tds = tr.querySelectorAll('td');
+        if (tds.length < 11) {
+            tableRowsHtml += `<tr><td colspan="10" style="text-align:center;color:#64748b;padding:14px;">${tr.innerText}</td></tr>`;
+            return;
+        }
+        const dealsClean = (tds[5].innerText || '').replace(/[−+]/g, '').trim();
+        const potActive = tds[10].querySelector('.btn-success, .btn-warning, .btn-secondary');
+        const potTxt = potActive ? potActive.innerText.trim() : '—';
+        tableRowsHtml += `<tr>
+            <td style="text-align:center;">${escapeHtmlAbc(tds[0].innerText.trim())}</td>
+            <td style="font-weight:600;">${escapeHtmlAbc(tds[1].innerText.trim())}</td>
+            <td style="text-align:center;">${escapeHtmlAbc(tds[2].innerText.trim())}</td>
+            <td>${escapeHtmlAbc(tds[3].innerText.trim())}</td>
+            <td>${escapeHtmlAbc(tds[4].innerText.trim())}</td>
+            <td style="text-align:center;font-weight:600;">${escapeHtmlAbc(dealsClean)}</td>
+            <td style="text-align:right;font-weight:700;color:#15803d;">${escapeHtmlAbc(tds[6].innerText.trim())}</td>
+            <td style="text-align:right;">${escapeHtmlAbc(tds[7].innerText.trim())}</td>
+            <td style="text-align:center;">${escapeHtmlAbc(tds[8].innerText.trim())}</td>
+            <td style="text-align:center;font-weight:700;">${escapeHtmlAbc(tds[9].innerText.trim())} / ${escapeHtmlAbc(potTxt)}</td>
+        </tr>`;
+    });
+
+    const html = `<!DOCTYPE html><html lang="uk"><head><meta charset="utf-8">
+    <title>MAYER PRO — ABC-аналіз клієнтів</title>
+    <style>
+        @page { size: A4 landscape; margin: 10mm; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #0f172a; margin: 0; padding: 14px; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        .no-print { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 12px; }
+        .btn-print { background: #dc2626; color: #fff; border: none; padding: 8px 18px; border-radius: 6px; font-weight: 700; cursor: pointer; font-size: 13px; }
+        .btn-close-w { background: #e2e8f0; color: #0f172a; border: none; padding: 8px 14px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 13px; }
+        .hdr { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 3px solid #0f172a; padding-bottom: 8px; margin-bottom: 12px; }
+        .hdr h1 { margin: 0; font-size: 19px; color: #0f172a; }
+        .hdr .meta { font-size: 11px; color: #475569; text-align: right; }
+        .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 12px; }
+        .kpi { border: 1px solid #cbd5e1; border-left: 4px solid #16a34a; border-radius: 6px; padding: 8px 10px; background: #f8fafc; }
+        .kpi.b { border-left-color: #f59e0b; } .kpi.c { border-left-color: #64748b; } .kpi.t { border-left-color: #2563eb; }
+        .kpi .lbl { font-size: 10px; font-weight: 700; color: #475569; text-transform: uppercase; }
+        .kpi .val { font-size: 16px; font-weight: 800; margin: 2px 0; }
+        .kpi .sub { font-size: 10px; color: #64748b; }
+        .bar-wrap { margin-bottom: 14px; }
+        .bar { display: flex; height: 18px; border-radius: 4px; overflow: hidden; border: 1px solid #cbd5e1; font-size: 10px; font-weight: 700; }
+        .bar > div { display: flex; align-items: center; justify-content: center; overflow: hidden; white-space: nowrap; }
+        table { width: 100%; border-collapse: collapse; font-size: 10.5px; }
+        th { background: #1e3a5f; color: #fff; padding: 5px 6px; border: 1px solid #cbd5e1; text-align: left; }
+        td { padding: 4px 6px; border: 1px solid #e2e8f0; }
+        tbody tr:nth-child(even) { background: #f8fafc; }
+        @media print { .no-print { display: none !important; } body { padding: 0; } }
+    </style></head><body>
+    <div class="no-print">
+        <button class="btn-print" onclick="window.print()">🖨️ Зберегти як PDF / Друкувати</button>
+        <button class="btn-close-w" onclick="window.close()">Закрити</button>
+    </div>
+    <div class="hdr">
+        <div>
+            <h1>MAYER PRO — Звіт ABC-аналізу клієнтів</h1>
+            <div style="font-size:11.5px;color:#475569;margin-top:3px;">Режим: <strong>${escapeHtmlAbc(modeLabel)}</strong> · Показник: <strong>${escapeHtmlAbc(metricLabel)}</strong> · Період: <strong>${escapeHtmlAbc(yr)} / ${escapeHtmlAbc(mo)}</strong></div>
+        </div>
+        <div class="meta">Сформовано: ${escapeHtmlAbc(nowStr)}<br>${getT('abc-pareto-summary')}</div>
+    </div>
+    <div class="kpi-grid">
+        <div class="kpi"><div class="lbl">${getT('abc-card-a-title')} (${getT('abc-a-clients')})</div><div class="val" style="color:#15803d;">${getT('abc-a-sum')}</div><div class="sub">${getT('abc-a-share')}</div></div>
+        <div class="kpi b"><div class="lbl">${getT('abc-card-b-title')} (${getT('abc-b-clients')})</div><div class="val">${getT('abc-b-sum')}</div><div class="sub">${getT('abc-b-share')}</div></div>
+        <div class="kpi c"><div class="lbl">${getT('abc-card-c-title')} (${getT('abc-c-clients')})</div><div class="val" style="color:#475569;">${getT('abc-c-sum')}</div><div class="sub">${getT('abc-c-share')}</div></div>
+        <div class="kpi t"><div class="lbl">${getT('abc-card-zero-title')} (${getT('abc-zero-clients')})</div><div class="val" style="color:#1d4ed8;">${getT('abc-grand-total')}</div><div class="sub">${getT('abc-growth-counter')}</div></div>
+    </div>
+    <div class="bar-wrap">
+        <div style="font-size:11px;font-weight:700;margin-bottom:4px;">${getT('abc-bar-title')}</div>
+        <div class="bar">
+            <div style="width:${barA};background:#16a34a;color:#fff;">${getT('abc-bar-a')}</div>
+            <div style="width:${barB};background:#f59e0b;color:#111;">${getT('abc-bar-b')}</div>
+            <div style="width:${barC};background:#64748b;color:#fff;">${getT('abc-bar-c')}</div>
+            <div style="width:${barN};background:#e2e8f0;color:#334155;">${getT('abc-bar-none')}</div>
+        </div>
+    </div>
+    <table>
+        <thead><tr>
+            <th style="text-align:center;">#</th><th>Компанія</th><th style="text-align:center;">Канал</th><th>Країна</th><th>Тип</th>
+            <th style="text-align:center;">Угод</th><th style="text-align:right;">Сума, €</th><th style="text-align:right;">Частка %</th>
+            <th style="text-align:center;">Накоп. %</th><th style="text-align:center;">Авто / Пот.</th>
+        </tr></thead>
+        <tbody>${tableRowsHtml}</tbody>
+    </table>
+    <script>window.onload = function(){ setTimeout(function(){ window.print(); }, 250); };<\/script>
+    </body></html>`;
+
+    const win = window.open('', '_blank', 'width=1200,height=820');
+    if (!win) {
+        alert('Браузер заблокував спливаюче вікно для друку PDF. Дозвольте спливаючі вікна для цього сайту.');
+        return;
+    }
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+}
+
 function syncDemandClientId() {
     const inputVal = document.getElementById('demand_client_search')?.value || '';
     const datalist = document.getElementById('clients_datalist');
@@ -4244,6 +4364,214 @@ function exportDemandReportExcel() {
         manufacturer_type: document.getElementById('rep-manufacturer')?.value || ''
     });
     window.location.href = `/export_lost_demand_report_excel?${params.toString()}`;
+}
+
+function canvasToWhitePng(canvasId) {
+    const src = document.getElementById(canvasId);
+    if (!src || !src.width || !src.height) return '';
+    const tmp = document.createElement('canvas');
+    tmp.width = src.width;
+    tmp.height = src.height;
+    const ctx = tmp.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, tmp.width, tmp.height);
+    ctx.drawImage(src, 0, 0);
+    try {
+        return tmp.toDataURL('image/png', 1.0);
+    } catch (e) {
+        return '';
+    }
+}
+
+function exportDemandReportPdf() {
+    renderDemandReports();
+    const { ldFiltered, invFiltered } = getFilteredReportDatasets();
+    const fmt = v => (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    const imgMonthly = canvasToWhitePng('repChartMonthly');
+    const imgCountries = canvasToWhitePng('repChartCountries');
+    const imgGroups = canvasToWhitePng('repChartGroups');
+    const imgClients = canvasToWhitePng('repChartClients');
+
+    const dateFrom = document.getElementById('rep-date-from')?.value || 'початок';
+    const dateTo = document.getElementById('rep-date-to')?.value || 'сьогодні';
+    const activeFilters = [];
+    const addF = (lbl, id) => {
+        const el = document.getElementById(id);
+        if (el && el.value) activeFilters.push(`${lbl}: ${el.options ? el.options[el.selectedIndex].text : el.value}`);
+    };
+    addF('Каталог MAYER', 'rep-catalog');
+    addF('Склад UA', 'rep-warehouse');
+    addF('Група', 'rep-part-group');
+    addF('Країна', 'rep-country');
+    addF('Клієнт', 'rep-client');
+    addF('Бренд', 'rep-brand');
+    addF('Виробник', 'rep-manufacturer');
+
+    const totalLost = ldFiltered.reduce((s, x) => s + (x.lost_value || 0), 0);
+    const totalQty = ldFiltered.reduce((s, x) => s + (x.quantity || 0), 0);
+    const inCatVal = ldFiltered.filter(x => x.in_mayer_catalog === 'Так').reduce((s, x) => s + (x.lost_value || 0), 0);
+    const notCatVal = totalLost - inCatVal;
+    const totalSales = invFiltered.reduce((s, x) => s + (x.goods_amount || 0), 0);
+    const totalShippingIgnored = invFiltered.reduce((s, x) => s + (x.shipping_amount || 0), 0);
+    const totalDemand = totalLost + totalSales;
+    const lossShare = totalDemand > 0 ? (totalLost / totalDemand * 100) : 0;
+
+    // Зведені таблиці для сторінки 2
+    const byGroup = {};
+    ldFiltered.forEach(x => {
+        const g = x.part_group || 'Не вказано';
+        if (!byGroup[g]) byGroup[g] = { cnt: 0, qty: 0, lost: 0, inCat: 0, notCat: 0 };
+        byGroup[g].cnt++; byGroup[g].qty += x.quantity || 0; byGroup[g].lost += x.lost_value || 0;
+        if (x.in_mayer_catalog === 'Так') byGroup[g].inCat += x.lost_value || 0;
+        else byGroup[g].notCat += x.lost_value || 0;
+    });
+    const sortedGroups = Object.entries(byGroup).sort((a, b) => b[1].lost - a[1].lost);
+
+    const byClient = {};
+    ldFiltered.forEach(x => {
+        const k = x.client_name || 'Без клієнта';
+        if (!byClient[k]) byClient[k] = { country: x.country || 'Не вказано', invCnt: 0, sales: 0, ldCnt: 0, lost: 0 };
+        byClient[k].ldCnt++; byClient[k].lost += x.lost_value || 0;
+    });
+    invFiltered.forEach(inv => {
+        const k = inv.client_name || 'Без клієнта';
+        if (!byClient[k]) byClient[k] = { country: inv.country || 'Не вказано', invCnt: 0, sales: 0, ldCnt: 0, lost: 0 };
+        byClient[k].invCnt++; byClient[k].sales += inv.goods_amount || 0;
+    });
+    const sortedClients = Object.entries(byClient).sort((a, b) => (b[1].lost + b[1].sales) - (a[1].lost + a[1].sales)).slice(0, 20);
+
+    const byCountry = {};
+    ldFiltered.forEach(x => {
+        const c = x.country || 'Не вказано';
+        if (!byCountry[c]) byCountry[c] = { invCnt: 0, sales: 0, ldCnt: 0, qty: 0, lost: 0 };
+        byCountry[c].ldCnt++; byCountry[c].qty += x.quantity || 0; byCountry[c].lost += x.lost_value || 0;
+    });
+    invFiltered.forEach(inv => {
+        const c = inv.country || 'Не вказано';
+        if (!byCountry[c]) byCountry[c] = { invCnt: 0, sales: 0, ldCnt: 0, qty: 0, lost: 0 };
+        byCountry[c].invCnt++; byCountry[c].sales += inv.goods_amount || 0;
+    });
+    const sortedCountries = Object.entries(byCountry).sort((a, b) => b[1].lost - a[1].lost || b[1].sales - a[1].sales);
+
+    const grpRows = sortedGroups.map(([n, st]) => `<tr>
+        <td><strong>${escapeHtmlAbc(n)}</strong></td><td class="c">${st.cnt}</td><td class="c">${st.qty}</td>
+        <td class="r red"><strong>${fmt(st.lost)} €</strong></td>
+        <td class="r">${totalLost > 0 ? (st.lost / totalLost * 100).toFixed(1) : '0.0'}%</td>
+        <td class="r green">${fmt(st.inCat)} €</td><td class="r">${fmt(st.notCat)} €</td>
+    </tr>`).join('') || '<tr><td colspan="7" class="c muted">Немає даних</td></tr>';
+
+    const cliRows = sortedClients.map(([n, st]) => {
+        const tot = st.sales + st.lost;
+        return `<tr>
+            <td><strong>${escapeHtmlAbc(n)}</strong></td><td>${escapeHtmlAbc(st.country)}</td>
+            <td class="c">${st.invCnt}</td><td class="r green"><strong>${fmt(st.sales)} €</strong></td>
+            <td class="c">${st.ldCnt}</td><td class="r red"><strong>${fmt(st.lost)} €</strong></td>
+            <td class="r">${tot > 0 ? (st.lost / tot * 100).toFixed(1) : '0.0'}%</td>
+        </tr>`;
+    }).join('') || '<tr><td colspan="7" class="c muted">Немає даних</td></tr>';
+
+    const ctryRows = sortedCountries.map(([n, st]) => `<tr>
+        <td><strong>${escapeHtmlAbc(n)}</strong></td><td class="c">${st.invCnt}</td>
+        <td class="r green"><strong>${fmt(st.sales)} €</strong></td><td class="c">${st.ldCnt}</td>
+        <td class="c">${st.qty}</td><td class="r red"><strong>${fmt(st.lost)} €</strong></td>
+        <td class="r">${totalLost > 0 ? (st.lost / totalLost * 100).toFixed(1) : '0.0'}%</td>
+    </tr>`).join('') || '<tr><td colspan="7" class="c muted">Немає даних</td></tr>';
+
+    const nowStr = new Date().toLocaleString('uk-UA');
+    const html = `<!DOCTYPE html><html lang="uk"><head><meta charset="utf-8">
+    <title>MAYER PRO — Аналітичний звіт із діаграмами</title>
+    <style>
+        @page { size: A4 landscape; margin: 9mm; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #0f172a; margin: 0; padding: 14px; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        .no-print { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 10px; }
+        .btn-print { background: #dc2626; color: #fff; border: none; padding: 8px 18px; border-radius: 6px; font-weight: 700; cursor: pointer; font-size: 13px; }
+        .btn-close-w { background: #e2e8f0; color: #0f172a; border: none; padding: 8px 14px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 13px; }
+        .hdr { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 3px solid #dc2626; padding-bottom: 7px; margin-bottom: 10px; }
+        .hdr h1 { margin: 0; font-size: 18px; color: #0f172a; }
+        .hdr .sub { font-size: 11px; color: #475569; margin-top: 2px; }
+        .hdr .meta { font-size: 10.5px; color: #475569; text-align: right; }
+        .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
+        .kpi { border: 1px solid #cbd5e1; border-left: 4px solid #dc2626; border-radius: 6px; padding: 7px 10px; background: #f8fafc; }
+        .kpi.g { border-left-color: #16a34a; } .kpi.b { border-left-color: #2563eb; } .kpi.y { border-left-color: #f59e0b; }
+        .kpi .lbl { font-size: 9.5px; font-weight: 700; color: #475569; text-transform: uppercase; }
+        .kpi .val { font-size: 15px; font-weight: 800; margin: 2px 0; }
+        .kpi .meta { font-size: 9.5px; color: #64748b; }
+        .charts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .chart-box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 8px; break-inside: avoid; background: #fff; }
+        .chart-box .ctitle { font-size: 11px; font-weight: 700; color: #1e293b; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; margin-bottom: 5px; }
+        .chart-box img { width: 100%; height: 215px; object-fit: contain; display: block; }
+        .page-break { page-break-before: always; margin-top: 16px; }
+        h2 { font-size: 13px; margin: 12px 0 6px 0; color: #0f172a; border-left: 4px solid #0f172a; padding-left: 7px; }
+        table { width: 100%; border-collapse: collapse; font-size: 10px; margin-bottom: 10px; }
+        th { background: #1e293b; color: #fff; padding: 4px 6px; border: 1px solid #cbd5e1; text-align: left; }
+        td { padding: 3.5px 6px; border: 1px solid #e2e8f0; }
+        tfoot td { background: #e2e8f0; font-weight: 700; }
+        tbody tr:nth-child(even) { background: #f8fafc; }
+        .r { text-align: right; font-variant-numeric: tabular-nums; } .c { text-align: center; }
+        .red { color: #b91c1c; } .green { color: #15803d; } .muted { color: #64748b; }
+        .tbl-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+        @media print { .no-print { display: none !important; } body { padding: 0; } .page-break { margin-top: 0; } }
+    </style></head><body>
+    <div class="no-print">
+        <button class="btn-print" onclick="window.print()">🖨️ Зберегти як PDF / Друкувати</button>
+        <button class="btn-close-w" onclick="window.close()">Закрити</button>
+    </div>
+    <div class="hdr">
+        <div>
+            <h1>MAYER PRO — Аналітичний звіт: Продажі (Інвойси) vs Упущений попит</h1>
+            <div class="sub">Період: <strong>${escapeHtmlAbc(dateFrom)} — ${escapeHtmlAbc(dateTo)}</strong>${activeFilters.length ? ' · Фільтри: ' + escapeHtmlAbc(activeFilters.join(' | ')) : ' · Без додаткових фільтрів (уся база)'}</div>
+        </div>
+        <div class="meta">Сформовано: ${escapeHtmlAbc(nowStr)}<br>Доставка в інвойсах ігнорується (${fmt(totalShippingIgnored)} €)</div>
+    </div>
+    <div class="kpi-grid">
+        <div class="kpi"><div class="lbl">🔴 Упущена вигода</div><div class="val red">${fmt(totalLost)} €</div><div class="meta">${ldFiltered.length} запитів · ${totalQty} шт.</div></div>
+        <div class="kpi g"><div class="lbl">🟢 Продажі за інвойсами</div><div class="val green">${fmt(totalSales)} €</div><div class="meta">${invFiltered.length} інвойсів (чисті товари)</div></div>
+        <div class="kpi b"><div class="lbl">⚖️ Загальний попит</div><div class="val" style="color:#1d4ed8;">${fmt(totalDemand)} €</div><div class="meta">Частка втрат: ${lossShare.toFixed(1)}% · Реалізовано: ${(totalDemand > 0 ? (100 - lossShare) : 0).toFixed(1)}%</div></div>
+        <div class="kpi y"><div class="lbl">📦 Каталог MAYER (Так / Ні)</div><div class="val" style="font-size:12.5px;">✅ ${fmt(inCatVal)} € / ❌ ${fmt(notCatVal)} €</div><div class="meta">Склад: ${totalLost > 0 ? (inCatVal / totalLost * 100).toFixed(1) : '0.0'}% · Розширення: ${totalLost > 0 ? (notCatVal / totalLost * 100).toFixed(1) : '0.0'}%</div></div>
+    </div>
+    <div class="charts-grid">
+        <div class="chart-box"><div class="ctitle">📈 Динаміка по місяцях: Продажі (Інвойси) vs Упущена вигода (€)</div>${imgMonthly ? `<img src="${imgMonthly}">` : '<div class="c muted">Немає даних</div>'}</div>
+        <div class="chart-box"><div class="ctitle">🌍 Упущена вигода по країнах (€)</div>${imgCountries ? `<img src="${imgCountries}">` : '<div class="c muted">Немає даних</div>'}</div>
+        <div class="chart-box"><div class="ctitle">📂 Упущена вигода за групами запчастин (Є в MAYER vs Немає)</div>${imgGroups ? `<img src="${imgGroups}">` : '<div class="c muted">Немає даних</div>'}</div>
+        <div class="chart-box"><div class="ctitle">🏢 ТОП-10 клієнтів: Продажі (Інвойси) vs Упущена вигода (€)</div>${imgClients ? `<img src="${imgClients}">` : '<div class="c muted">Немає даних</div>'}</div>
+    </div>
+    <div class="page-break">
+        <h2>📂 Розподіл упущеної вигоди за групами запчастин</h2>
+        <table>
+            <thead><tr><th>Група запчастин</th><th class="c">Запитів</th><th class="c">Шт.</th><th class="r">Упущена вигода, €</th><th class="r">Частка</th><th class="r">Є в MAYER, €</th><th class="r">Немає в MAYER, €</th></tr></thead>
+            <tbody>${grpRows}</tbody>
+            <tfoot><tr><td>РАЗОМ</td><td class="c">${ldFiltered.length}</td><td class="c">${totalQty}</td><td class="r red">${fmt(totalLost)} €</td><td class="r">100%</td><td class="r green">${fmt(inCatVal)} €</td><td class="r">${fmt(notCatVal)} €</td></tr></tfoot>
+        </table>
+        <div class="tbl-pair">
+            <div>
+                <h2>🏢 ТОП клієнтів (Продажі vs Упущена вигода)</h2>
+                <table>
+                    <thead><tr><th>Клієнт</th><th>Країна</th><th class="c">Інв.</th><th class="r">Продажі, €</th><th class="c">Деф.</th><th class="r">Втрати, €</th><th class="r">%</th></tr></thead>
+                    <tbody>${cliRows}</tbody>
+                </table>
+            </div>
+            <div>
+                <h2>🌍 Розподіл по країнах</h2>
+                <table>
+                    <thead><tr><th>Країна</th><th class="c">Інв.</th><th class="r">Продажі, €</th><th class="c">Зап.</th><th class="c">Шт.</th><th class="r">Втрати, €</th><th class="r">%</th></tr></thead>
+                    <tbody>${ctryRows}</tbody>
+                    <tfoot><tr><td>РАЗОМ</td><td class="c">${invFiltered.length}</td><td class="r green">${fmt(totalSales)} €</td><td class="c">${ldFiltered.length}</td><td class="c">${totalQty}</td><td class="r red">${fmt(totalLost)} €</td><td class="r">100%</td></tr></tfoot>
+                </table>
+            </div>
+        </div>
+    </div>
+    <script>window.onload = function(){ setTimeout(function(){ window.print(); }, 300); };<\/script>
+    </body></html>`;
+
+    const win = window.open('', '_blank', 'width=1240,height=860');
+    if (!win) {
+        alert('Браузер заблокував спливаюче вікно для друку PDF. Дозвольте спливаючі вікна для цього сайту.');
+        return;
+    }
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
 }
 
 function filterJournalByArticle(article) {
