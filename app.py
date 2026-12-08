@@ -38,11 +38,11 @@ CRM_USERNAME = os.environ.get('CRM_USERNAME', 'admin')
 CRM_PASSWORD = os.environ.get('CRM_PASSWORD', 'Mayer2026!')
 
 # Прихована панель адміністратора (налаштовується через Environment Variables на Render)
-ADMIN_PANEL_SLUG = (os.environ.get('ADMIN_PANEL_SLUG', 'owner-vault-7941') or 'owner-vault-7941').strip().strip('/')
+ADMIN_PANEL_SLUG = (os.environ.get('ADMIN_PANEL_SLUG', 'mayer-owner-9482') or 'mayer-owner-9482').strip().strip('/')
 if not ADMIN_PANEL_SLUG:
-    ADMIN_PANEL_SLUG = 'owner-vault-7941'
-ADMIN_USERNAME = os.environ.get('ADMIN_USERNAME', 'owner')
-ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD', 'MayerOwner2026!')
+    ADMIN_PANEL_SLUG = 'mayer-owner-9482'
+ADMIN_USERNAME = os.environ.get('ADMIN_USERNAME', 'DimkaPetrichenko')
+ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD', 'NowyRok2027!')
 
 try:
     SESSION_TIMEOUT_MINUTES = max(5, int(os.environ.get('SESSION_TIMEOUT_MINUTES', '60')))
