@@ -96,11 +96,6 @@
                     <i class="bi bi-plus-lg"></i> Новий клієнт
                 </button>
                 
-                <!-- ПРЯМА КНОПКА ЕКСПОРТУ В EXCEL ЗА ПОТОЧНИМИ ФІЛЬТРАМИ -->
-                <button type="button" class="btn btn-sm btn-outline-success fw-bold shadow-sm d-inline-flex align-items-center gap-1" onclick="exportFilteredExcel()">
-                    <i class="bi bi-file-earmark-excel"></i> Експорт в Excel (за фільтрами)
-                </button>
-
                 <!-- КНОПКА ІМПОРТУ З EXCEL -->
                 <button type="button" class="btn btn-sm btn-outline-primary fw-bold shadow-sm d-inline-flex align-items-center gap-1" data-bs-toggle="modal" data-bs-target="#importExcelModal">
                     <i class="bi bi-upload"></i> Імпорт з Excel
@@ -2536,55 +2531,6 @@ function resetTableFilters() {
     if (document.getElementById('filter-next-type')) document.getElementById('filter-next-type').value = '';
     if (document.getElementById('filter-abc')) document.getElementById('filter-abc').value = '';
     filterClientsTable();
-}
-
-function exportFilteredExcel() {
-    const params = new URLSearchParams();
-
-    const nameVal = (document.getElementById('filter-name')?.value || '').trim();
-    if (nameVal) params.append('search_name', nameVal);
-
-    const typeVal = (document.getElementById('filter-type')?.value || '').trim();
-    if (typeVal) params.append('buyer_type', typeVal);
-
-    const channelVal = (document.getElementById('filter-channel')?.value || '').trim();
-    if (channelVal) params.append('acquisition_channel', channelVal);
-
-    const selectedCountries = getSelectedCountries();
-    if (selectedCountries.length > 0) {
-        params.append('countries', selectedCountries.join(','));
-    }
-
-    const interestVal = (document.getElementById('filter-interest')?.value || '').trim();
-    if (interestVal) params.append('interest', interestVal);
-
-    const stageVal = (document.getElementById('filter-stage')?.value || '').trim();
-    if (stageVal) params.append('deal_stage', stageVal);
-
-    const eimaVal = (document.getElementById('filter-eima')?.value || '').trim();
-    if (eimaVal) params.append('eima', eimaVal);
-
-    const promoBrandVal = (document.getElementById('filter-promo-brand')?.value || '').trim();
-    if (promoBrandVal) params.append('promo_brand', promoBrandVal);
-
-    const promoPartVal = (document.getElementById('filter-promo-part')?.value || '').trim();
-    if (promoPartVal) params.append('promo_part', promoPartVal);
-
-    const lastVal = (document.getElementById('filter-last')?.value || '').trim();
-    if (lastVal) params.append('last_activity', lastVal);
-
-    const nextTypeVal = (document.getElementById('filter-next-type')?.value || '').trim();
-    if (nextTypeVal) params.append('next_event_type', nextTypeVal);
-
-    const abcVal = (document.getElementById('filter-abc')?.value || '').trim();
-    if (abcVal) params.append('abc', abcVal);
-    params.append('abc_mode', currentAbcMode);
-
-    const urlParams = new URLSearchParams(window.location.search);
-    const statusView = urlParams.get('status_view') || 'active';
-    params.append('status_view', statusView);
-
-    window.location.href = `/export_excel?${params.toString()}`;
 }
 
 function switchWindow(targetWinId) {
