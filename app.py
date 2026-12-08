@@ -1,10 +1,13 @@
 import os
 import re
 import json
+import time
+import hmac
+import secrets
 import base64
 import psycopg2
 from psycopg2.extras import DictCursor
-from flask import Flask, render_template, request, redirect, url_for, session, send_file, jsonify
+from flask import Flask, render_template, render_template_string, request, redirect, url_for, session, send_file, jsonify, abort
 from datetime import datetime
 import pandas as pd
 import io
@@ -26,9 +29,32 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 app = Flask(__name__)
 
 app.secret_key = os.environ.get('SECRET_KEY', 'super-secret-key-change-me')
+app.config['SESSION_COOKIE_HTTPONLY'] = True
+app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+if os.environ.get('RENDER') == 'true':
+    app.config['SESSION_COOKIE_SECURE'] = True
 
 CRM_USERNAME = os.environ.get('CRM_USERNAME', 'admin')
-CRM_PASSWORD = os.environ.get('CRM_PASSWORD', 'Dmytro1985!!!') 
+CRM_PASSWORD = os.environ.get('CRM_PASSWORD', 'Mayer2026!')
+
+# Прихована панель адміністратора (налаштовується через Environment Variables на Render)
+ADMIN_PANEL_SLUG = (os.environ.get('ADMIN_PANEL_SLUG', 'owner-vault-7941') or 'owner-vault-7941').strip().strip('/')
+if not ADMIN_PANEL_SLUG:
+    ADMIN_PANEL_SLUG = 'owner-vault-7941'
+ADMIN_USERNAME = os.environ.get('ADMIN_USERNAME', 'owner')
+ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD', 'MayerOwner2026!')
+
+try:
+    SESSION_TIMEOUT_MINUTES = max(5, int(os.environ.get('SESSION_TIMEOUT_MINUTES', '60')))
+except Exception:
+    SESSION_TIMEOUT_MINUTES = 60
+
+try:
+    ADMIN_SESSION_TIMEOUT_MINUTES = max(5, int(os.environ.get('ADMIN_SESSION_TIMEOUT_MINUTES', '20')))
+except Exception:
+    ADMIN_SESSION_TIMEOUT_MINUTES = 20
+
+_ADMIN_LOGIN_ATTEMPTS = {}  # {ip: [timestamps]}
 
 DATABASE_URL = os.environ.get('DATABASE_URL')
 GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY')
@@ -948,14 +974,102 @@ def add_excel_pie_chart(
     return chart
 
 
+def _is_ajax_request():
+    return request.headers.get('X-Requested-With') == 'XMLHttpRequest' or request.is_json
+
+
+def _is_valid_crm_session():
+    if not session.get('logged_in') or not session.get('tab_token'):
+        return False
+    last_active = session.get('last_active', 0)
+    now_ts = int(time.time())
+    if not last_active or (now_ts - int(last_active)) > (SESSION_TIMEOUT_MINUTES * 60):
+        return False
+    return True
+
+
+def _is_valid_admin_session():
+    if not session.get('admin_logged_in') or not session.get('admin_tab_token'):
+        return False
+    last_active = session.get('admin_last_active', 0)
+    now_ts = int(time.time())
+    if not last_active or (now_ts - int(last_active)) > (ADMIN_SESSION_TIMEOUT_MINUTES * 60):
+        return False
+    return True
+
+
 def login_required(f):
     from functools import wraps
     @wraps(f)
     def decorated_function(*args, **kwargs):
-        if not session.get('logged_in'):
+        if not _is_valid_crm_session():
+            session.pop('logged_in', None)
+            session.pop('tab_token', None)
+            session.pop('last_active', None)
+            if _is_ajax_request():
+                return jsonify({'success': False, 'auth_required': True, 'message': 'Сесія завершилась. Увійдіть повторно.'}), 401
             return redirect(url_for('login'))
+        session['last_active'] = int(time.time())
         return f(*args, **kwargs)
     return decorated_function
+
+
+def admin_required(f):
+    from functools import wraps
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        if not _is_valid_admin_session():
+            session.pop('admin_logged_in', None)
+            session.pop('admin_tab_token', None)
+            session.pop('admin_last_active', None)
+            abort(404)
+        session['admin_last_active'] = int(time.time())
+        return f(*args, **kwargs)
+    return decorated_function
+
+
+@app.after_request
+def enforce_session_security_headers(response):
+    # Забороняємо кешування сторінок CRM та адмін-панелі (кнопка "Назад" не покаже дані після виходу)
+    if request.endpoint != 'static':
+        response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, private, max-age=0'
+        response.headers['Pragma'] = 'no-cache'
+        response.headers['Expires'] = '0'
+
+    # Вбудовуємо миттєву перевірку sessionStorage у кожну HTML-сторінку CRM:
+    # при відкритті нової вкладки або повторному відкритті браузера система одразу вимагає логін і пароль
+    skip_endpoints = {'login', 'logout', 'static', 'hidden_admin_panel', 'hidden_admin_logout'}
+    if (
+        response.status_code == 200
+        and response.mimetype == 'text/html'
+        and request.endpoint not in skip_endpoints
+        and session.get('logged_in')
+        and session.get('tab_token')
+    ):
+        try:
+            html_text = response.get_data(as_text=True)
+            tok_js = json.dumps(str(session.get('tab_token')))
+            guard_snippet = (
+                '<style id="crm-auth-cloak">html{visibility:hidden!important}</style>'
+                '<script>(function(){'
+                'var t=' + tok_js + ';'
+                'try{if(sessionStorage.getItem("crm_tab_token")!==t){window.location.replace("/logout");return;}}catch(e){}'
+                'var s=document.getElementById("crm-auth-cloak");if(s)s.remove();'
+                '})();'
+                'window.addEventListener("pageshow",function(ev){'
+                'if(ev.persisted){try{if(sessionStorage.getItem("crm_tab_token")!==' + tok_js + '){window.location.replace("/logout");}}catch(e){window.location.replace("/logout");}}'
+                '});</script>'
+            )
+            m_head = re.search(r'<head\b[^>]*>', html_text, flags=re.IGNORECASE)
+            if m_head:
+                pos = m_head.end()
+                html_text = html_text[:pos] + guard_snippet + html_text[pos:]
+            else:
+                html_text = guard_snippet + html_text
+            response.set_data(html_text)
+        except Exception:
+            pass
+    return response
 
 def decode_email_body(msg):
     body = ""
@@ -1342,12 +1456,27 @@ if DATABASE_URL:
 @app.route('/login', methods=['GET', 'POST'])
 def login():
     error = None
-    if request.method == 'POST':
-        username = request.form.get('username')
-        password = request.form.get('password')
-        if username == CRM_USERNAME and password == CRM_PASSWORD:
+    if request.method == 'GET':
+        # Кожен перехід на сторінку входу скидає стару CRM-сесію, щоб завжди вимагати логін і пароль
+        session.pop('logged_in', None)
+        session.pop('tab_token', None)
+        session.pop('last_active', None)
+    elif request.method == 'POST':
+        username = (request.form.get('username') or '').strip()
+        password = request.form.get('password') or ''
+        if hmac.compare_digest(username, str(CRM_USERNAME)) and hmac.compare_digest(password, str(CRM_PASSWORD)):
+            tab_token = secrets.token_urlsafe(24)
+            session.permanent = False
             session['logged_in'] = True
-            return redirect(url_for('index'))
+            session['tab_token'] = tab_token
+            session['last_active'] = int(time.time())
+            return render_template_string(
+                '<!DOCTYPE html><html lang="uk"><head><meta charset="utf-8"><title>Вхід...</title>'
+                '<script>try{sessionStorage.setItem("crm_tab_token", {{ tok|tojson }});}catch(e){}'
+                'window.location.replace({{ target|tojson }});</script></head><body></body></html>',
+                tok=tab_token,
+                target=url_for('index')
+            )
         else:
             error = 'Невірний логін або пароль'
     return render_template('login.html', error=error)
@@ -1355,7 +1484,12 @@ def login():
 @app.route('/logout')
 def logout():
     session.clear()
-    return redirect(url_for('login'))
+    return render_template_string(
+        '<!DOCTYPE html><html lang="uk"><head><meta charset="utf-8"><title>Вихід...</title>'
+        '<script>try{sessionStorage.removeItem("crm_tab_token");sessionStorage.removeItem("crm_admin_tab_token");}catch(e){}'
+        'window.location.replace({{ target|tojson }});</script></head><body></body></html>',
+        target=url_for('login')
+    )
 
 @app.route('/')
 @login_required
@@ -4130,7 +4264,7 @@ def delete_negotiation(neg_id):
     return redirect(url_for('client_detail', client_id=client_id))
 
 @app.route('/export_excel')
-@login_required
+@admin_required
 def export_excel():
     search_name = request.args.get('search_name', '').strip()
     buyer_type = request.args.get('buyer_type', '').strip()
@@ -4297,13 +4431,18 @@ def export_excel():
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
         df.to_excel(writer, index=False, sheet_name='Клієнти та розмови')
+        style_excel_worksheet(
+            writer.sheets['Клієнти та розмови'],
+            header_fill_hex="0F172A",
+            currency_cols={6}
+        )
     output.seek(0)
     
     return send_file(
         output,
         mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         as_attachment=True,
-        download_name=f'Mayer_CRM_Export_Filtered_{datetime.now().strftime("%Y-%m-%d_%H%M")}.xlsx'
+        download_name=f'Mayer_CRM_Clients_Base_{datetime.now().strftime("%Y-%m-%d_%H%M")}.xlsx'
     )
 
 
@@ -4576,6 +4715,421 @@ def export_abc_excel():
         as_attachment=True,
         download_name=f'Mayer_CRM_ABC_{mode_tag}_{datetime.now().strftime("%Y-%m-%d")}.xlsx'
     )
+# ==============================================================================
+# ПРИХОВАНА ПАНЕЛЬ АДМІНІСТРАТОРА (ДОСТУПНА ЛИШЕ ЗА СЕКРЕТНИМ URL + ОКРЕМИМ ПАРОЛЕМ)
+# ==============================================================================
+
+_ADMIN_LOGIN_HTML = """<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Адмін-доступ</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body { background: #0f172a; min-height: 100vh; display: flex; align-items: center; justify-content: center; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        .vault-card { width: 100%; max-width: 390px; background: #1e293b; border: 1px solid #334155; border-radius: 12px; color: #f8fafc; }
+        .form-control { background: #0f172a; border: 1px solid #475569; color: #f8fafc; }
+        .form-control:focus { background: #0f172a; color: #fff; border-color: #ef4444; box-shadow: 0 0 0 0.2rem rgba(239,68,68,.25); }
+    </style>
+</head>
+<body>
+    <div class="vault-card p-4 shadow-lg">
+        <div class="text-center mb-3">
+            <div class="fs-2 mb-1">🔐</div>
+            <h5 class="fw-bold mb-1">Закрита панель власника</h5>
+            <div class="small text-secondary">Окремий доступ до вивантаження бази клієнтів</div>
+        </div>
+        {% if error %}
+        <div class="alert alert-danger py-2 px-3 small mb-3">{{ error }}</div>
+        {% endif %}
+        <form method="POST" autocomplete="off">
+            <div class="mb-3">
+                <label class="form-label small text-secondary fw-semibold mb-1">Логін адміністратора</label>
+                <input type="text" name="username" class="form-control form-control-sm" autocomplete="off" required autofocus>
+            </div>
+            <div class="mb-3">
+                <label class="form-label small text-secondary fw-semibold mb-1">Пароль адміністратора</label>
+                <input type="password" name="password" class="form-control form-control-sm" autocomplete="new-password" required>
+            </div>
+            <button type="submit" class="btn btn-danger btn-sm w-100 fw-bold py-2">Увійти в панель</button>
+        </form>
+    </div>
+</body>
+</html>"""
+
+
+_ADMIN_PANEL_HTML = """<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>MAYER PRO — Панель власника</title>
+    <style id="admin-auth-cloak">html{visibility:hidden!important}</style>
+    <script>
+    (function(){
+        var t = {{ admin_tab_token | tojson }};
+        var logoutUrl = {{ admin_logout_url | tojson }};
+        try {
+            if (sessionStorage.getItem("crm_admin_tab_token") !== t) {
+                window.location.replace(logoutUrl);
+                return;
+            }
+        } catch(e) {}
+        var s = document.getElementById("admin-auth-cloak");
+        if (s) s.remove();
+    })();
+    window.addEventListener("pageshow", function(ev){
+        if (ev.persisted) {
+            try {
+                if (sessionStorage.getItem("crm_admin_tab_token") !== {{ admin_tab_token | tojson }}) {
+                    window.location.replace({{ admin_logout_url | tojson }});
+                }
+            } catch(e) { window.location.replace({{ admin_logout_url | tojson }}); }
+        }
+    });
+    </script>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
+    <style>
+        body { background: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        .topbar { background: #0f172a; color: #fff; }
+        .stat-card { border-radius: 10px; border: none; border-left: 4px solid #0f172a; }
+    </style>
+</head>
+<body>
+    <nav class="topbar py-2.5 px-4 d-flex justify-content-between align-items-center shadow-sm mb-4">
+        <div class="d-flex align-items-center gap-2">
+            <span class="badge bg-danger">OWNER ONLY</span>
+            <span class="fw-bold">🔐 Прихована панель адміністратора MAYER PRO CRM</span>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+            <a href="/" class="btn btn-sm btn-outline-light">← До CRM</a>
+            <form method="POST" action="{{ admin_logout_url }}" class="m-0">
+                <button type="submit" class="btn btn-sm btn-danger fw-bold">🚪 Вийти</button>
+            </form>
+        </div>
+    </nav>
+
+    <div class="container pb-5" style="max-width: 1050px;">
+        <div class="row g-3 mb-4">
+            <div class="col-md-3 col-6">
+                <div class="card stat-card shadow-sm p-3" style="border-left-color: #16a34a;">
+                    <div class="small text-muted fw-bold text-uppercase" style="font-size:0.7rem;">Активні клієнти</div>
+                    <div class="fs-3 fw-bold text-success">{{ stats.active_clients }}</div>
+                </div>
+            </div>
+            <div class="col-md-3 col-6">
+                <div class="card stat-card shadow-sm p-3" style="border-left-color: #dc2626;">
+                    <div class="small text-muted fw-bold text-uppercase" style="font-size:0.7rem;">Архівні клієнти</div>
+                    <div class="fs-3 fw-bold text-danger">{{ stats.archived_clients }}</div>
+                </div>
+            </div>
+            <div class="col-md-3 col-6">
+                <div class="card stat-card shadow-sm p-3" style="border-left-color: #2563eb;">
+                    <div class="small text-muted fw-bold text-uppercase" style="font-size:0.7rem;">Записів історії</div>
+                    <div class="fs-3 fw-bold text-primary">{{ stats.negotiations }}</div>
+                </div>
+            </div>
+            <div class="col-md-3 col-6">
+                <div class="card stat-card shadow-sm p-3" style="border-left-color: #f59e0b;">
+                    <div class="small text-muted fw-bold text-uppercase" style="font-size:0.7rem;">Інвойси / Дефіцит</div>
+                    <div class="fs-3 fw-bold text-dark">{{ stats.invoices }} / {{ stats.lost_demand }}</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card border-0 shadow-sm mb-4">
+            <div class="card-header bg-dark text-white fw-bold py-2.5">
+                <i class="bi bi-cloud-download me-1 text-warning"></i> Швидке вивантаження повної бази
+            </div>
+            <div class="card-body p-3">
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <div class="border rounded p-3 bg-light h-100 d-flex flex-column justify-content-between">
+                            <div>
+                                <h6 class="fw-bold text-dark mb-1">📥 Повна база клієнтів (Excel)</h6>
+                                <p class="small text-muted mb-3">Усі {{ stats.total_clients }} клієнтів (активні + архів), контакти №1/№2, телефони, WhatsApp, email, бренди, ABC, оплати та повна історія перемовин.</p>
+                            </div>
+                            <a href="{{ export_clients_url }}?status_view=all" class="btn btn-success fw-bold w-100">
+                                <i class="bi bi-file-earmark-excel me-1"></i> Скачати ПОВНУ базу клієнтів (.xlsx)
+                            </a>
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <div class="border rounded p-3 bg-light h-100 d-flex flex-column justify-content-between">
+                            <div>
+                                <h6 class="fw-bold text-dark mb-1">💾 Повний бекап усієї CRM (Excel)</h6>
+                                <p class="small text-muted mb-3">Багатоаркушевий архів усієї БД: Клієнти, Історія перемовин, Річний план, Інвойси, Позиції інвойсів та Упущений попит.</p>
+                            </div>
+                            <a href="{{ export_backup_url }}" class="btn btn-primary fw-bold w-100">
+                                <i class="bi bi-database-down me-1"></i> Скачати повний бекап CRM (.xlsx)
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white fw-bold py-2.5 border-bottom">
+                <i class="bi bi-funnel me-1 text-primary"></i> Вивантаження бази клієнтів за фільтрами
+            </div>
+            <div class="card-body p-3">
+                <form method="GET" action="{{ export_clients_url }}" class="row g-2.5 align-items-end">
+                    <div class="col-md-3">
+                        <label class="form-label small fw-bold mb-1">Статус клієнтів</label>
+                        <select name="status_view" class="form-select form-select-sm">
+                            <option value="all" selected>📁 Усі (Активні + Архів)</option>
+                            <option value="active">🟢 Тільки активні</option>
+                            <option value="archived">⛔ Тільки архів</option>
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-bold mb-1">Країна</label>
+                        <select name="countries" class="form-select form-select-sm">
+                            <option value="">Усі країни</option>
+                            {% for c in countries %}
+                            <option value="{{ c|lower }}">{{ c }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-bold mb-1">Тип покупця</label>
+                        <select name="buyer_type" class="form-select form-select-sm">
+                            <option value="">Усі типи</option>
+                            <option value="інтернет-магазин">інтернет-магазин</option>
+                            <option value="гуртовий клієнт">гуртовий клієнт</option>
+                            <option value="фермерське господарство">фермерське господарство</option>
+                            <option value="виробник">виробник</option>
+                            <option value="надання послуг">надання послуг</option>
+                            <option value="роздрібний покупець">роздрібний покупець</option>
+                            <option value="Дилер сг техніки">Дилер сг техніки</option>
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-bold mb-1">Канал залучення</label>
+                        <select name="acquisition_channel" class="form-select form-select-sm">
+                            <option value="">Усі канали</option>
+                            <option value="Реклама">📢 Реклама</option>
+                            <option value="Органіка">🌱 Органіка</option>
+                            <option value="Аутріч">🎯 Аутріч</option>
+                            <option value="Наявна база">🔄 Наявна база</option>
+                            <option value="none">⚪ Не вказано</option>
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-bold mb-1">Зацікавленість</label>
+                        <select name="interest" class="form-select form-select-sm">
+                            <option value="">Усі статуси</option>
+                            <option value="зацікавленість">😍 Висока</option>
+                            <option value="середня зацікавленість">🤔 Середня</option>
+                            <option value="немає зацікавленості">😴 Немає</option>
+                            <option value="не опрацьовано">❓ Не опрацьовано</option>
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-bold mb-1">Етап угоди</label>
+                        <select name="deal_stage" class="form-select form-select-sm">
+                            <option value="">Усі етапи</option>
+                            <option value="request">📩 Запит на підбір</option>
+                            <option value="kp_sent">📋 КП надіслано</option>
+                            <option value="invoice_sent">📄 Рахунок надіслано</option>
+                            <option value="paid">💰 Оплачено</option>
+                            <option value="shipped">📦 Відвантажено</option>
+                            <option value="refused">❌ Відмова</option>
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-bold mb-1">ABC (Авто)</label>
+                        <select name="abc" class="form-select form-select-sm">
+                            <option value="">Усі групи</option>
+                            <option value="a">🅰️ Група A</option>
+                            <option value="b">🅱️ Група B</option>
+                            <option value="c">🅲 Група C</option>
+                            <option value="none">⚪ Без оплат</option>
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <button type="submit" class="btn btn-sm btn-outline-success fw-bold w-100">
+                            <i class="bi bi-download me-1"></i> Скачати за фільтром (.xlsx)
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</body>
+</html>"""
+
+
+def _check_admin_rate_limit(ip_addr):
+    now = time.time()
+    window = 300
+    attempts = [ts for ts in _ADMIN_LOGIN_ATTEMPTS.get(ip_addr, []) if now - ts < window]
+    _ADMIN_LOGIN_ATTEMPTS[ip_addr] = attempts
+    return len(attempts) < 5
+
+
+def _record_admin_failed_attempt(ip_addr):
+    now = time.time()
+    attempts = [ts for ts in _ADMIN_LOGIN_ATTEMPTS.get(ip_addr, []) if now - ts < 300]
+    attempts.append(now)
+    _ADMIN_LOGIN_ATTEMPTS[ip_addr] = attempts
+
+
+@app.route(f'/{ADMIN_PANEL_SLUG}', methods=['GET', 'POST'], endpoint='hidden_admin_panel')
+def hidden_admin_panel():
+    error = None
+    client_ip = (request.headers.get('X-Forwarded-For') or request.remote_addr or 'unknown').split(',')[0].strip()
+
+    if request.method == 'POST':
+        if not _check_admin_rate_limit(client_ip):
+            error = 'Забагато невдалих спроб входу. Повторіть через 5 хвилин.'
+            return render_template_string(_ADMIN_LOGIN_HTML, error=error), 429
+
+        username = (request.form.get('username') or '').strip()
+        password = request.form.get('password') or ''
+        if hmac.compare_digest(username, str(ADMIN_USERNAME)) and hmac.compare_digest(password, str(ADMIN_PASSWORD)):
+            _ADMIN_LOGIN_ATTEMPTS.pop(client_ip, None)
+            admin_token = secrets.token_urlsafe(24)
+            session.permanent = False
+            session['admin_logged_in'] = True
+            session['admin_tab_token'] = admin_token
+            session['admin_last_active'] = int(time.time())
+            return render_template_string(
+                '<!DOCTYPE html><html lang="uk"><head><meta charset="utf-8"><title>Вхід...</title>'
+                '<script>try{sessionStorage.setItem("crm_admin_tab_token", {{ tok|tojson }});}catch(e){}'
+                'window.location.replace({{ target|tojson }});</script></head><body></body></html>',
+                tok=admin_token,
+                target=url_for('hidden_admin_panel')
+            )
+        else:
+            _record_admin_failed_attempt(client_ip)
+            error = 'Невірний логін або пароль адміністратора'
+            return render_template_string(_ADMIN_LOGIN_HTML, error=error), 401
+
+    if not _is_valid_admin_session():
+        session.pop('admin_logged_in', None)
+        session.pop('admin_tab_token', None)
+        session.pop('admin_last_active', None)
+        return render_template_string(_ADMIN_LOGIN_HTML, error=error)
+
+    session['admin_last_active'] = int(time.time())
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute("SELECT COUNT(*) FROM clients WHERE is_active IS NOT FALSE")
+    active_cnt = cur.fetchone()[0]
+    cur.execute("SELECT COUNT(*) FROM clients WHERE is_active IS FALSE")
+    archived_cnt = cur.fetchone()[0]
+    cur.execute("SELECT COUNT(*) FROM negotiations")
+    neg_cnt = cur.fetchone()[0]
+    cur.execute("SELECT COUNT(*) FROM client_invoices")
+    inv_cnt = cur.fetchone()[0]
+    cur.execute("SELECT COUNT(*) FROM lost_demand")
+    ld_cnt = cur.fetchone()[0]
+    cur.execute("SELECT DISTINCT country FROM clients WHERE country IS NOT NULL AND country != '' ORDER BY country ASC")
+    countries = [r[0] for r in cur.fetchall()]
+    cur.close()
+    conn.close()
+
+    stats = {
+        'active_clients': active_cnt,
+        'archived_clients': archived_cnt,
+        'total_clients': active_cnt + archived_cnt,
+        'negotiations': neg_cnt,
+        'invoices': inv_cnt,
+        'lost_demand': ld_cnt
+    }
+    return render_template_string(
+        _ADMIN_PANEL_HTML,
+        stats=stats,
+        countries=countries,
+        admin_tab_token=session.get('admin_tab_token', ''),
+        admin_logout_url=url_for('hidden_admin_logout'),
+        export_clients_url=url_for('hidden_admin_export_clients'),
+        export_backup_url=url_for('hidden_admin_export_backup')
+    )
+
+
+@app.route(f'/{ADMIN_PANEL_SLUG}/logout', methods=['GET', 'POST'], endpoint='hidden_admin_logout')
+def hidden_admin_logout():
+    session.pop('admin_logged_in', None)
+    session.pop('admin_tab_token', None)
+    session.pop('admin_last_active', None)
+    return render_template_string(
+        '<!DOCTYPE html><html lang="uk"><head><meta charset="utf-8"><title>Вихід...</title>'
+        '<script>try{sessionStorage.removeItem("crm_admin_tab_token");}catch(e){}'
+        'window.location.replace({{ target|tojson }});</script></head><body></body></html>',
+        target=url_for('hidden_admin_panel')
+    )
+
+
+@app.route(f'/{ADMIN_PANEL_SLUG}/export_clients', endpoint='hidden_admin_export_clients')
+@admin_required
+def hidden_admin_export_clients():
+    return export_excel()
+
+
+@app.route(f'/{ADMIN_PANEL_SLUG}/export_full_backup', endpoint='hidden_admin_export_backup')
+@admin_required
+def hidden_admin_export_backup():
+    conn = get_db_connection()
+    tables_queries = [
+        ('Клієнти', "SELECT * FROM clients ORDER BY id ASC", "0F172A"),
+        ('Перемовини', (
+            "SELECT n.id, n.client_id, c.name AS client_name, n.date, n.author, n.result "
+            "FROM negotiations n LEFT JOIN clients c ON n.client_id = c.id "
+            "ORDER BY n.id DESC"
+        ), "1E3A5F"),
+        ('Річний план', (
+            "SELECT sp.id, sp.client_id, c.name AS client_name, c.country, "
+            "COALESCE(sp.plan_year, 2026) AS plan_year, sp.month_name, "
+            "sp.planned_amount, sp.actual_amount, sp.payment_date "
+            "FROM sales_plans sp LEFT JOIN clients c ON sp.client_id = c.id "
+            "ORDER BY COALESCE(sp.plan_year, 2026) DESC, sp.id DESC"
+        ), "166534"),
+        ('Інвойси', (
+            "SELECT ci.id, ci.client_id, c.name AS client_name, ci.invoice_number, ci.invoice_date, "
+            "ci.goods_amount, ci.shipping_amount, ci.total_amount, ci.vat_pct, ci.currency, "
+            "ci.file_name, ci.note, ci.created_at "
+            "FROM client_invoices ci LEFT JOIN clients c ON ci.client_id = c.id "
+            "ORDER BY ci.invoice_date DESC, ci.id DESC"
+        ), "0F766E"),
+        ('Позиції інвойсів', (
+            "SELECT cii.id, cii.invoice_id, ci.invoice_number, c.name AS client_name, "
+            "cii.item_no, cii.article, cii.oem_article, cii.hs_code, cii.description, "
+            "cii.quantity, cii.unit_price, cii.amount, cii.is_service, cii.part_group "
+            "FROM client_invoice_items cii "
+            "LEFT JOIN client_invoices ci ON cii.invoice_id = ci.id "
+            "LEFT JOIN clients c ON cii.client_id = c.id "
+            "ORDER BY cii.invoice_id DESC, cii.item_no ASC"
+        ), "334155"),
+        ('Упущений попит', (
+            "SELECT ld.id, ld.created_at, c.name AS client_name, ld.article, ld.title, "
+            "ld.quantity, ld.price, ld.in_mayer_catalog, ld.warehouse_ukraine, "
+            "ld.price_source, ld.manufacturer_type, ld.part_group, "
+            "ld.machine_model_part_type, ld.note "
+            "FROM lost_demand ld LEFT JOIN clients c ON ld.client_id = c.id "
+            "ORDER BY ld.id DESC"
+        ), "991B1B")
+    ]
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine='openpyxl') as writer:
+        for sheet_name, q, color_hex in tables_queries:
+            df_t = pd.read_sql(q, conn)
+            df_t.to_excel(writer, index=False, sheet_name=sheet_name)
+            style_excel_worksheet(writer.sheets[sheet_name], header_fill_hex=color_hex)
+    conn.close()
+    output.seek(0)
+    return send_file(
+        output,
+        mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        as_attachment=True,
+        download_name=f'Mayer_CRM_FULL_BACKUP_{datetime.now().strftime("%Y-%m-%d_%H%M")}.xlsx'
+    )
+
+
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
     app.run(host='0.0.0.0', port=port)
