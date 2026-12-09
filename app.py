@@ -38,11 +38,11 @@ CRM_USERNAME = os.environ.get('CRM_USERNAME', 'admin')
 CRM_PASSWORD = os.environ.get('CRM_PASSWORD', 'Mayer2026!')
 
 # Прихована панель адміністратора (налаштовується через Environment Variables на Render)
-ADMIN_PANEL_SLUG = (os.environ.get('ADMIN_PANEL_SLUG', 'mayer-owner-9482') or 'mayer-owner-9482').strip().strip('/')
+ADMIN_PANEL_SLUG = (os.environ.get('ADMIN_PANEL_SLUG', 'owner-vault-7941') or 'owner-vault-7941').strip().strip('/')
 if not ADMIN_PANEL_SLUG:
-    ADMIN_PANEL_SLUG = 'mayer-owner-9482'
-ADMIN_USERNAME = os.environ.get('ADMIN_USERNAME', 'DimkaPetrichenko')
-ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD', 'NowyRok2027!')
+    ADMIN_PANEL_SLUG = 'owner-vault-7941'
+ADMIN_USERNAME = os.environ.get('ADMIN_USERNAME', 'owner')
+ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD', 'MayerOwner2026!')
 
 try:
     SESSION_TIMEOUT_MINUTES = max(5, int(os.environ.get('SESSION_TIMEOUT_MINUTES', '60')))
@@ -2482,6 +2482,7 @@ def delete_lost_demand(demand_id):
 @app.route('/export_lost_demand_excel')
 @login_required
 def export_lost_demand_excel():
+    export_mode = request.args.get('mode', 'journal').strip().lower()
     search_q = request.args.get('search', '').strip().lower()
     in_catalog_filter = request.args.get('in_catalog', '').strip()
     warehouse_filter = request.args.get('warehouse_ukraine', '').strip()
@@ -2569,6 +2570,103 @@ def export_lost_demand_excel():
             'part_group': p_grp,
             'machine_model_part_type': m_model
         })
+
+    if export_mode == 'top10':
+        top_buckets = {}
+        for item in filtered:
+            key = (item['article'], item['title'])
+            b = top_buckets.setdefault(key, {
+                'article': item['article'],
+                'title': item['title'],
+                'request_count': 0,
+                'total_qty': 0,
+                'total_lost_value': 0.0,
+                'in_mayer_catalog': 'Ні',
+                'warehouse_ukraine': 'Ні',
+                'part_group': '',
+                'machine_model_part_type': ''
+            })
+            b['request_count'] += 1
+            b['total_qty'] += item['quantity']
+            b['total_lost_value'] = round(b['total_lost_value'] + item['lost_value'], 2)
+            if item['in_mayer_catalog'] == 'Так':
+                b['in_mayer_catalog'] = 'Так'
+                if item['warehouse_ukraine'] == 'Так':
+                    b['warehouse_ukraine'] = 'Так'
+            if not b['part_group'] and item['part_group']:
+                b['part_group'] = item['part_group']
+            if not b['machine_model_part_type'] and item['machine_model_part_type']:
+                b['machine_model_part_type'] = item['machine_model_part_type']
+
+        top10_rows = sorted(
+            top_buckets.values(),
+            key=lambda x: (-x['total_lost_value'], -x['request_count'], -x['total_qty'], (x['article'] or '').lower())
+        )[:10]
+        top10_total_val = round(sum(x['total_lost_value'] for x in top10_rows), 2)
+
+        output = io.BytesIO()
+        with pd.ExcelWriter(output, engine='openpyxl') as writer:
+            wb = writer.book
+            ws_top = wb.create_sheet(title='ТОП-10 упущеної вигоди')
+            if 'Sheet' in wb.sheetnames:
+                del wb['Sheet']
+
+            ws_top.append([
+                '№', 'Артикул / OEM', 'Бренд / Назва', 'Каталог MAYER',
+                'Склад Україна', 'Група запчастин', 'Моделі техніки та тип деталі',
+                'Запитів', 'Загальна к-сть, шт.', 'Упущена вигода, EUR', 'Частка від ТОП-10, %'
+            ])
+            for idx, item in enumerate(top10_rows, start=1):
+                wh_display = item['warehouse_ukraine'] if item['in_mayer_catalog'] == 'Так' else '—'
+                share_pct = round(item['total_lost_value'] / top10_total_val * 100.0, 1) if top10_total_val > 0 else 0.0
+                ws_top.append([
+                    idx,
+                    item['article'],
+                    item['title'] or 'Без назви',
+                    item['in_mayer_catalog'],
+                    wh_display,
+                    item['part_group'] or '—',
+                    item['machine_model_part_type'] or '—',
+                    item['request_count'],
+                    item['total_qty'],
+                    item['total_lost_value'],
+                    share_pct
+                ])
+
+            total_row_idx = None
+            if top10_rows:
+                last_r = len(top10_rows) + 1
+                total_row_idx = last_r + 1
+                ws_top.append([
+                    '', 'РАЗОМ (ТОП-10)', f'Артикулів: {len(top10_rows)}', '', '', '', '',
+                    f'=SUM(H2:H{last_r})',
+                    f'=SUM(I2:I{last_r})',
+                    f'=SUM(J2:J{last_r})',
+                    100.0 if top10_total_val > 0 else 0.0
+                ])
+
+            style_excel_worksheet(
+                ws_top,
+                header_fill_hex="991B1B",
+                currency_cols={10},
+                pct_cols={11},
+                int_cols={1, 8, 9},
+                total_row_idx=total_row_idx
+            )
+            if top10_rows and top10_total_val > 0:
+                add_excel_bar_chart(
+                    ws_top, 'M2', 'ТОП-10 дефіцитних артикулів за упущеною вигодою (EUR)',
+                    ws_top, cat_col=2, val_cols=[10], min_row=2, max_row=1 + len(top10_rows),
+                    chart_type="bar", grouping="clustered", colors=["DC2626"], width=17.5, height=11.0
+                )
+
+        output.seek(0)
+        return send_file(
+            output,
+            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            as_attachment=True,
+            download_name=f'Mayer_CRM_TOP10_Lost_Demand_{datetime.now().strftime("%Y-%m-%d_%H%M")}.xlsx'
+        )
 
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
