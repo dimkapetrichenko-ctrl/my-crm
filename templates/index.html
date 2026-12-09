@@ -717,7 +717,7 @@
                         <button type="button" class="btn btn-sm btn-primary fw-bold flex-fill py-0.5" style="font-size: 0.78rem;" data-bs-toggle="modal" data-bs-target="#importLostDemandModal">
                             <i class="bi bi-upload"></i> Імпорт
                         </button>
-                        <button type="button" class="btn btn-sm btn-success fw-bold flex-fill py-0.5" style="font-size: 0.78rem;" onclick="exportLostDemandExcel()">
+                        <button type="button" id="btn-demand-excel" class="btn btn-sm btn-success fw-bold flex-fill py-0.5" style="font-size: 0.78rem;" onclick="exportLostDemandExcel()" title="Експорт журналу упущеного попиту в Excel">
                             <i class="bi bi-file-earmark-excel"></i> Excel
                         </button>
                     </div>
@@ -971,8 +971,21 @@
 
         <!-- ПІДВКЛАДКА 2: ТОП-10 ДЕФІЦИТНИХ АРТИКУЛІВ (ОКРЕМА ВКЛАДКА ВСЕРЕДИНІ "УПУЩЕНИЙ ПОПИТ") -->
         <div id="demand-subtab-top10" style="display: none;">
+            <div class="px-3 py-1.5 bg-light border-bottom d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <div class="small text-muted fw-semibold">
+                    🔥 Рейтинг <strong>ТОП-10</strong> артикулів за сумою упущеної вигоди (зведений по всій базі)
+                </div>
+                <div class="d-flex align-items-center gap-1.5">
+                    <button type="button" class="btn btn-sm btn-success fw-bold py-0.5 px-2.5" style="font-size: 0.78rem;" onclick="exportLostDemandExcel('top10')" title="Скачати окремий Excel-файл лише з ТОП-10 та діаграмою">
+                        <i class="bi bi-file-earmark-excel"></i> Експорт ТОП-10 (Excel)
+                    </button>
+                    <button type="button" class="btn btn-sm btn-danger fw-bold py-0.5 px-2.5" style="font-size: 0.78rem;" onclick="exportTop10LostDemandPdf()" title="Роздрукувати або зберегти у PDF лише таблицю ТОП-10">
+                        <i class="bi bi-printer"></i> Друк / PDF ТОП-10
+                    </button>
+                </div>
+            </div>
             <div class="table-responsive" style="max-height: 70vh; overflow-y: auto;">
-                <table class="table table-hover align-middle mb-0" style="font-size: 0.86rem;">
+                <table class="table table-hover align-middle mb-0" id="top10-demand-table" style="font-size: 0.86rem;">
                     <thead class="table-light position-sticky top-0">
                         <tr>
                             <th style="width: 6%;" class="text-center">#</th>
@@ -989,7 +1002,14 @@
                         {% set max_top_val = (top_demand[0].total_lost_value if top_demand and top_demand[0].total_lost_value else 1) %}
                         {% for top in top_demand %}
                         {% set bar_pct = ((top.total_lost_value or 0) / max_top_val * 100) if max_top_val > 0 else 0 %}
-                        <tr>
+                        <tr class="top10-demand-row"
+                            data-rank="{{ loop.index }}"
+                            data-article="{{ top.article or '' }}"
+                            data-title="{{ top.title or 'Без назви' }}"
+                            data-catalog="{{ top.in_mayer_catalog or 'Ні' }}"
+                            data-requests="{{ top.request_count or 0 }}"
+                            data-qty="{{ top.total_qty or 0 }}"
+                            data-lost="{{ top.total_lost_value or 0 }}">
                             <td class="text-center">
                                 {% if loop.index == 1 %}
                                     <span class="badge bg-warning text-dark fw-bold px-2 py-1">🥇 1</span>
@@ -3965,17 +3985,31 @@ function resetLostDemandFilters() {
     filterLostDemandTable();
 }
 
+let currentDemandSubTab = 'journal';
+
 function switchDemandSubTab(tab) {
+    currentDemandSubTab = (tab === 'top10') ? 'top10' : 'journal';
     const journalPane = document.getElementById('demand-subtab-journal');
     const top10Pane = document.getElementById('demand-subtab-top10');
     const btnJournal = document.getElementById('btn-demand-sub-journal');
     const btnTop10 = document.getElementById('btn-demand-sub-top10');
+    const btnExcel = document.getElementById('btn-demand-excel');
 
-    if (journalPane) journalPane.style.display = (tab === 'journal') ? 'block' : 'none';
-    if (top10Pane) top10Pane.style.display = (tab === 'top10') ? 'block' : 'none';
+    if (journalPane) journalPane.style.display = (currentDemandSubTab === 'journal') ? 'block' : 'none';
+    if (top10Pane) top10Pane.style.display = (currentDemandSubTab === 'top10') ? 'block' : 'none';
 
-    if (btnJournal) btnJournal.className = (tab === 'journal') ? 'btn btn-sm btn-light text-dark fw-bold px-3 py-1 shadow-xs' : 'btn btn-sm btn-outline-light fw-semibold px-3 py-1';
-    if (btnTop10) btnTop10.className = (tab === 'top10') ? 'btn btn-sm btn-danger text-white fw-bold px-3 py-1 shadow-xs' : 'btn btn-sm btn-outline-light fw-semibold px-3 py-1';
+    if (btnJournal) btnJournal.className = (currentDemandSubTab === 'journal') ? 'btn btn-sm btn-light text-dark fw-bold px-3 py-1 shadow-xs' : 'btn btn-sm btn-outline-light fw-semibold px-3 py-1';
+    if (btnTop10) btnTop10.className = (currentDemandSubTab === 'top10') ? 'btn btn-sm btn-danger text-white fw-bold px-3 py-1 shadow-xs' : 'btn btn-sm btn-outline-light fw-semibold px-3 py-1';
+
+    if (btnExcel) {
+        if (currentDemandSubTab === 'top10') {
+            btnExcel.innerHTML = '<i class="bi bi-file-earmark-excel"></i> ТОП-10';
+            btnExcel.title = 'Експорт лише ТОП-10 дефіцитних артикулів в Excel із діаграмою';
+        } else {
+            btnExcel.innerHTML = '<i class="bi bi-file-earmark-excel"></i> Excel';
+            btnExcel.title = 'Експорт журналу упущеного попиту в Excel';
+        }
+    }
 }
 
 let repCharts = { monthly: null, countries: null, groups: null, clients: null };
@@ -4817,8 +4851,14 @@ function editInlineMachineModel(demandId, cellEl) {
     .catch(() => alert('Помилка з\'єднання при оновленні.'));
 }
 
-function exportLostDemandExcel() {
+function exportLostDemandExcel(explicitMode = null) {
+    const mode = explicitMode || currentDemandSubTab || 'journal';
+    if (mode === 'top10') {
+        window.location.href = '/export_lost_demand_excel?mode=top10';
+        return;
+    }
     const params = new URLSearchParams({
+        mode: 'journal',
         search: (document.getElementById('demand-filter-search')?.value || '').trim(),
         in_catalog: document.getElementById('demand-filter-catalog')?.value || '',
         warehouse_ukraine: document.getElementById('demand-filter-warehouse')?.value || '',
@@ -4827,6 +4867,106 @@ function exportLostDemandExcel() {
         part_group: document.getElementById('demand-filter-part-group')?.value || ''
     });
     window.location.href = `/export_lost_demand_excel?${params.toString()}`;
+}
+
+function exportTop10LostDemandPdf() {
+    const rows = Array.from(document.querySelectorAll('#top10-demand-table tbody tr.top10-demand-row'));
+    const fmt = v => (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const nowStr = new Date().toLocaleString('uk-UA');
+
+    let totalReqs = 0, totalQty = 0, totalVal = 0;
+    const parsed = rows.map(tr => {
+        const reqs = parseInt(tr.getAttribute('data-requests') || '0', 10) || 0;
+        const qty = parseInt(tr.getAttribute('data-qty') || '0', 10) || 0;
+        const lost = parseFloat(tr.getAttribute('data-lost') || '0') || 0;
+        totalReqs += reqs; totalQty += qty; totalVal += lost;
+        return {
+            rank: tr.getAttribute('data-rank') || '',
+            article: tr.getAttribute('data-article') || '',
+            title: tr.getAttribute('data-title') || 'Без назви',
+            catalog: tr.getAttribute('data-catalog') || 'Ні',
+            reqs, qty, lost
+        };
+    });
+
+    const tbodyHtml = parsed.map(r => {
+        const share = totalVal > 0 ? (r.lost / totalVal * 100).toFixed(1) : '0.0';
+        const catBadge = r.catalog === 'Так'
+            ? '<span style="color:#15803d;font-weight:700;">✅ Є в каталозі</span>'
+            : '<span style="color:#64748b;">❌ Немає</span>';
+        return `<tr>
+            <td class="c"><strong>${escapeHtmlAbc(r.rank)}</strong></td>
+            <td style="font-family:monospace;font-weight:700;color:#b91c1c;">${escapeHtmlAbc(r.article)}</td>
+            <td style="font-weight:600;">${escapeHtmlAbc(r.title)}</td>
+            <td class="c">${catBadge}</td>
+            <td class="c"><strong>${r.reqs}</strong></td>
+            <td class="c" style="font-weight:700;color:#1d4ed8;">${r.qty} шт.</td>
+            <td class="r" style="font-weight:700;color:#b91c1c;">${fmt(r.lost)} €</td>
+            <td class="r">${share}%</td>
+        </tr>`;
+    }).join('') || '<tr><td colspan="8" class="c muted" style="padding:14px;">Немає записів для рейтингу ТОП-10.</td></tr>';
+
+    const html = `<!DOCTYPE html><html lang="uk"><head><meta charset="utf-8">
+    <title>MAYER PRO — ТОП-10 дефіцитних артикулів (Упущена вигода)</title>
+    <style>
+        @page { size: A4 landscape; margin: 10mm; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #0f172a; margin: 0; padding: 14px; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        .no-print { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 12px; }
+        .btn-print { background: #dc2626; color: #fff; border: none; padding: 8px 18px; border-radius: 6px; font-weight: 700; cursor: pointer; font-size: 13px; }
+        .btn-close-w { background: #e2e8f0; color: #0f172a; border: none; padding: 8px 14px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 13px; }
+        .hdr { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 3px solid #991b1b; padding-bottom: 8px; margin-bottom: 14px; }
+        .hdr h1 { margin: 0; font-size: 19px; color: #0f172a; }
+        .hdr .meta { font-size: 11px; color: #475569; text-align: right; }
+        table { width: 100%; border-collapse: collapse; font-size: 12px; }
+        th { background: #991b1b; color: #fff; padding: 7px 8px; border: 1px solid #cbd5e1; text-align: left; }
+        td { padding: 6px 8px; border: 1px solid #e2e8f0; }
+        tfoot td { background: #e2e8f0; font-weight: 700; }
+        tbody tr:nth-child(even) { background: #f8fafc; }
+        .c { text-align: center; } .r { text-align: right; font-variant-numeric: tabular-nums; } .muted { color: #64748b; }
+        @media print { .no-print { display: none !important; } body { padding: 0; } }
+    </style></head><body>
+    <div class="no-print">
+        <button class="btn-print" onclick="window.print()">🖨️ Друкувати / Зберегти як PDF</button>
+        <button class="btn-close-w" onclick="window.close()">Закрити</button>
+    </div>
+    <div class="hdr">
+        <div>
+            <h1>MAYER PRO — ТОП-10 дефіцитних артикулів (Упущена вигода)</h1>
+            <div style="font-size:11.5px;color:#475569;margin-top:3px;">Зведений рейтинг за сумою упущеної вигоди · Позицій у звіті: <strong>${parsed.length}</strong></div>
+        </div>
+        <div class="meta">Сформовано: ${escapeHtmlAbc(nowStr)}<br>Сума ТОП-10: <strong style="color:#b91c1c;">${fmt(totalVal)} €</strong></div>
+    </div>
+    <table>
+        <thead><tr>
+            <th class="c" style="width:5%;">#</th>
+            <th style="width:16%;">Артикул / OEM</th>
+            <th style="width:24%;">Бренд / Назва</th>
+            <th class="c" style="width:15%;">Каталог MAYER</th>
+            <th class="c" style="width:9%;">Запитів</th>
+            <th class="c" style="width:11%;">К-сть, шт.</th>
+            <th class="r" style="width:12%;">Упущена вигода</th>
+            <th class="r" style="width:8%;">Частка</th>
+        </tr></thead>
+        <tbody>${tbodyHtml}</tbody>
+        <tfoot><tr>
+            <td colspan="4">РАЗОМ (ТОП-10)</td>
+            <td class="c">${totalReqs}</td>
+            <td class="c" style="color:#1d4ed8;">${totalQty} шт.</td>
+            <td class="r" style="color:#b91c1c;">${fmt(totalVal)} €</td>
+            <td class="r">${totalVal > 0 ? '100.0%' : '0.0%'}</td>
+        </tr></tfoot>
+    </table>
+    <script>window.onload = function(){ setTimeout(function(){ window.print(); }, 250); };<\/script>
+    </body></html>`;
+
+    const win = window.open('', '_blank', 'width=1100,height=760');
+    if (!win) {
+        alert('Браузер заблокував спливаюче вікно для друку PDF. Дозвольте спливаючі вікна для цього сайту.');
+        return;
+    }
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
 }
 
 document.addEventListener('DOMContentLoaded', function() {
