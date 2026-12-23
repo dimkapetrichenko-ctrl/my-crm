@@ -1,0 +1,1502 @@
+{% extends 'base.html' %}
+{% block content %}
+
+<div class="row mb-3">
+    <div class="col-md-12 d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div class="d-flex align-items-center gap-2">
+            <a href="{{ url_for('index') }}" class="btn btn-sm btn-secondary">◀ Назад до списку</a>
+            <span class="badge bg-success-subtle text-success border border-success px-3 py-1.5 font-monospace fw-bold" style="font-size: 0.85rem;" title="{% if is_manual_deals %}Кількість угод скоригована вручну (авто з оплат: {{ auto_deal_count }}){% else %}Автоматичний підрахунок із оплат{% endif %}">
+                🏆 Угод: <strong>{{ deal_count or 0 }}{% if is_manual_deals %}*{% endif %}</strong> | Оплачено: <strong>{{ "{:,.2f}".format(deal_total_sum or 0) }} €</strong>
+            </span>
+            {% if client_abc and client_abc.category == 'A' %}
+            <span class="badge bg-success text-white px-2.5 py-1.5 fw-bold shadow-xs" style="font-size: 0.8rem;" title="Автоматичний ABC (за оплатами): ТОП-80% виручки">
+                🤖 Авто ABC: A (#{{ client_abc.rank }} · {{ client_abc.share_pct }}%)
+            </span>
+            {% elif client_abc and client_abc.category == 'B' %}
+            <span class="badge bg-warning text-dark px-2.5 py-1.5 fw-bold shadow-xs" style="font-size: 0.8rem;" title="Автоматичний ABC (за оплатами): 80–95% виручки">
+                🤖 Авто ABC: B (#{{ client_abc.rank }} · {{ client_abc.share_pct }}%)
+            </span>
+            {% elif client_abc and client_abc.category == 'C' %}
+            <span class="badge bg-secondary text-white px-2.5 py-1.5 fw-bold shadow-xs" style="font-size: 0.8rem;" title="Автоматичний ABC (за оплатами): 95–100% виручки">
+                🤖 Авто ABC: C (#{{ client_abc.rank }} · {{ client_abc.share_pct }}%)
+            </span>
+            {% else %}
+            <span class="badge bg-light text-muted border px-2 py-1.5" style="font-size: 0.78rem;">
+                🤖 Авто ABC: Без оплат
+            </span>
+            {% endif %}
+
+            {% if client.manual_abc == 'A' %}
+            <span class="badge bg-primary text-white px-2.5 py-1.5 fw-bold shadow-xs" style="font-size: 0.8rem;" title="Ручна оцінка потенціалу клієнта">
+                ✋ Потенціал: A
+            </span>
+            {% elif client.manual_abc == 'B' %}
+            <span class="badge bg-info text-dark px-2.5 py-1.5 fw-bold shadow-xs" style="font-size: 0.8rem;" title="Ручна оцінка потенціалу клієнта">
+                ✋ Потенціал: B
+            </span>
+            {% elif client.manual_abc == 'C' %}
+            <span class="badge bg-secondary-subtle text-dark border px-2.5 py-1.5 fw-bold shadow-xs" style="font-size: 0.8rem;" title="Ручна оцінка потенціалу клієнта">
+                ✋ Потенціал: C
+            </span>
+            {% else %}
+            <span class="badge bg-light text-muted border px-2 py-1.5" style="font-size: 0.78rem;">
+                ✋ Потенціал: —
+            </span>
+            {% endif %}
+        </div>
+        
+        <div class="d-flex gap-2">
+            {% if client.is_active %}
+            <button class="btn btn-sm btn-outline-danger fw-bold shadow-sm" type="button" data-bs-toggle="modal" data-bs-target="#deactivateModal">
+                ⛔ Деактивувати клієнта
+            </button>
+            {% else %}
+            <form action="{{ url_for('toggle_client_status', client_id=client.id) }}" method="POST" class="m-0" onsubmit="return confirm('Відновити клієнта в активну базу?');">
+                <input type="hidden" name="action" value="activate">
+                <button type="submit" class="btn btn-sm btn-success fw-bold shadow-sm">
+                    🟢 Активувати клієнта з архіву
+                </button>
+            </form>
+            {% endif %}
+
+            {% if client.email %}
+            <button class="btn btn-primary btn-sm fw-bold shadow-sm" type="button" data-bs-toggle="collapse" data-bs-target="#emailFormCollapse" aria-expanded="false" aria-controls="emailFormCollapse">
+                ✉️ Надіслати Email
+            </button>
+            {% else %}
+            <button class="btn btn-secondary btn-sm fw-bold shadow-sm" disabled title="У даного клієнта не заповнено поле Email">
+                ✉️ Надіслати Email (Немає адреси)
+            </button>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+{% if not client.is_active %}
+<div class="alert alert-danger shadow-sm py-2 px-3 mb-3 d-flex justify-content-between align-items-center">
+    <div>
+        <strong>⛔ ЦЕЙ КЛІЄНТ ДЕАКТИВОВАНИЙ (В АРХІВІ).</strong>
+        <br><small><strong>Причина деактивації:</strong> {{ client.deactivation_reason or 'Не вказана' }}</small>
+    </div>
+</div>
+{% endif %}
+
+<!-- БЛОК НАДСИЛАННЯ EMAIL -->
+<div class="collapse my-3" id="emailFormCollapse">
+    <div class="card card-body bg-dark text-white border-secondary shadow-sm">
+        <h5 class="card-title text-warning mb-3">📬 Нове повідомлення для: {{ client.name }}</h5>
+        <form action="/send_client_email" method="POST" id="crmEmailForm" enctype="multipart/form-data">
+            <input type="hidden" name="client_id" value="{{ client.id }}">
+            
+            <div class="mb-2">
+                <label for="email" class="form-label mb-0.5 small text-muted">Email одержувача:</label>
+                <input type="email" class="form-control form-control-sm bg-secondary text-white border-0" id="email" name="email" value="{{ client.email }}" readonly required>
+            </div>
+            
+            <!-- ВИБІР ТА УПРАВЛІННЯ ШАБЛОНАМИ ЛИСТІВ -->
+            <div class="mb-2 p-2 rounded border border-warning bg-black bg-opacity-25">
+                <div class="d-flex justify-content-between align-items-center mb-1 flex-wrap gap-1">
+                    <label for="emailTemplateSelect" class="form-label mb-0 small fw-bold text-warning">
+                        📋 Шаблон листа (автопідвантаження з форматуванням):
+                    </label>
+                    <div class="d-flex gap-1">
+                        <button type="button" class="btn btn-xs btn-outline-warning py-0 px-2 fw-semibold" style="font-size: 0.75rem;" onclick="saveCurrentAsTemplate()" title="Зберегти поточний текст і тему як шаблон у базу">
+                            💾 Зберегти як шаблон
+                        </button>
+                        <button type="button" class="btn btn-xs btn-outline-danger py-0 px-2" style="font-size: 0.75rem; display: none;" id="btnDeleteTemplate" onclick="deleteSelectedTemplate()" title="Видалити обраний шаблон">
+                            🗑️
+                        </button>
+                    </div>
+                </div>
+                <div class="d-flex gap-2 align-items-center">
+                    <select class="form-select form-select-sm bg-light text-dark fw-semibold" id="emailTemplateSelect" onchange="applyEmailTemplate(this.value)">
+                        <option value="">-- Оберіть збережений шаблон --</option>
+                        {% for tpl in email_templates %}
+                        <option value="{{ tpl.id }}">{{ tpl.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+
+            <div class="mb-2">
+                <label for="subject" class="form-label mb-0.5 small text-muted">Тема листа:</label>
+                <input type="text" class="form-control form-control-sm bg-light text-dark fw-bold" id="subject" name="subject" placeholder="Введіть тему листа..." required>
+            </div>
+            
+            <div class="mb-3 mt-2">
+                <label for="promoBannerSelect" class="form-label mb-1 small fw-bold text-warning">
+                    🖼️ Додати рекламний банер (з папки static/banners):
+                </label>
+                <select class="form-select form-select-sm bg-light text-dark fw-semibold" name="promo_banner" id="promoBannerSelect" onchange="previewSelectedBanner(this.value)">
+                    <option value="">-- Без банера --</option>
+                    {% for banner in banners %}
+                    <option value="{{ banner }}">{{ banner }}</option>
+                    {% endfor %}
+                </select>
+                <div id="bannerPreviewBox" class="mt-2" style="display: none;">
+                    <img id="bannerPreviewImg" src="" alt="Прев'ю банера" class="img-fluid rounded border border-secondary" style="max-height: 200px;">
+                </div>
+            </div>
+
+            <div class="mb-3 p-2 rounded border border-secondary bg-black bg-opacity-25">
+                <label class="form-label mb-1 small fw-bold text-info">
+                    📎 Вкласти прайси (з папки static/prices):
+                </label>
+                {% if prices %}
+                <div class="d-flex flex-wrap gap-3 mb-2">
+                    {% for price in prices %}
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" name="price_files" value="{{ price }}" id="price_{{ loop.index }}">
+                        <label class="form-check-label text-white small fw-semibold" for="price_{{ loop.index }}" style="cursor: pointer;">
+                            📄 {{ price }}
+                        </label>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <div class="small text-secondary mb-2">Папка <code>static/prices</code> порожня — завантажте туди файли прайсів на GitHub.</div>
+                {% endif %}
+
+                <label for="customAttachments" class="form-label mb-1 small text-light">
+                    ➕ Або прикріпити додатковий файл з комп'ютера:
+                </label>
+                <input class="form-control form-control-sm bg-light text-dark" type="file" name="custom_attachments" id="customAttachments" multiple>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label mb-1 small text-white fw-bold d-flex justify-content-between align-items-center">
+                    <span>Текст повідомлення (візуальний редактор):</span>
+                    <small class="text-secondary fw-normal">Підтримується форматування, кольори, списки та блоки-акценти</small>
+                </label>
+
+                <!-- ПАНЕЛЬ ІНСТРУМЕНТІВ РЕДАГУВАННЯ ТЕКСТУ -->
+                <div class="email-editor-toolbar bg-light border rounded-top p-1.5 d-flex flex-wrap align-items-center gap-1" id="emailEditorToolbar">
+                    <div class="btn-group btn-group-sm" role="group">
+                        <button type="button" class="btn btn-outline-dark py-0.5 px-2 fw-bold" onmousedown="event.preventDefault(); execEmailCmd('bold')" title="Жирний (Ctrl+B)">B</button>
+                        <button type="button" class="btn btn-outline-dark py-0.5 px-2 fst-italic" onmousedown="event.preventDefault(); execEmailCmd('italic')" title="Курсив (Ctrl+I)">I</button>
+                        <button type="button" class="btn btn-outline-dark py-0.5 px-2 text-decoration-underline" onmousedown="event.preventDefault(); execEmailCmd('underline')" title="Підкреслений (Ctrl+U)">U</button>
+                        <button type="button" class="btn btn-outline-dark py-0.5 px-2 text-decoration-line-through" onmousedown="event.preventDefault(); execEmailCmd('strikeThrough')" title="Закреслений">S</button>
+                    </div>
+
+                    <select class="form-select form-select-sm py-0.5 px-1.5 text-dark fw-semibold" style="width: auto; font-size: 0.78rem;" onchange="if(this.value){ execEmailCmd('fontSize', this.value); this.value=''; }" title="Розмір шрифту">
+                        <option value="">Розмір...</option>
+                        <option value="2">Малий (13px)</option>
+                        <option value="3">Звичайний (15px)</option>
+                        <option value="4">Середній (18px)</option>
+                        <option value="5">Великий (20px)</option>
+                    </select>
+
+                    <!-- Колір тексту -->
+                    <div class="d-inline-flex align-items-center border rounded px-1.5 py-0.5 bg-white gap-1" title="Колір тексту">
+                        <span class="small fw-bold text-dark" style="font-size: 0.75rem;">A</span>
+                        <button type="button" class="btn p-0 border rounded-circle" style="width: 16px; height: 16px; background: #111111;" onmousedown="event.preventDefault(); execEmailCmd('foreColor', '#111111')" title="Чорний"></button>
+                        <button type="button" class="btn p-0 border rounded-circle" style="width: 16px; height: 16px; background: #C8102E;" onmousedown="event.preventDefault(); execEmailCmd('foreColor', '#C8102E')" title="Фірмовий червоний MAYER PRO"></button>
+                        <button type="button" class="btn p-0 border rounded-circle" style="width: 16px; height: 16px; background: #0d6efd;" onmousedown="event.preventDefault(); execEmailCmd('foreColor', '#0d6efd')" title="Синій"></button>
+                        <button type="button" class="btn p-0 border rounded-circle" style="width: 16px; height: 16px; background: #15803d;" onmousedown="event.preventDefault(); execEmailCmd('foreColor', '#15803d')" title="Зелений"></button>
+                        <input type="color" id="emailTextColorPicker" value="#111111" style="width: 20px; height: 20px; padding: 0; border: none; cursor: pointer;" onchange="execEmailCmd('foreColor', this.value)" title="Інший колір тексту">
+                    </div>
+
+                    <!-- Колір виділення (маркер) -->
+                    <div class="d-inline-flex align-items-center border rounded px-1.5 py-0.5 bg-white gap-1" title="Колір фону (маркер)">
+                        <span class="small fw-bold text-dark" style="font-size: 0.72rem;">🖍️</span>
+                        <button type="button" class="btn p-0 border rounded-circle" style="width: 16px; height: 16px; background: #fef08a;" onmousedown="event.preventDefault(); execEmailCmd('hiliteColor', '#fef08a')" title="Жовтий маркер"></button>
+                        <button type="button" class="btn p-0 border rounded-circle" style="width: 16px; height: 16px; background: #F5F5F7;" onmousedown="event.preventDefault(); execEmailCmd('hiliteColor', '#F5F5F7')" title="Світло-сірий фон"></button>
+                        <button type="button" class="btn p-0 border rounded-circle bg-white text-danger d-flex align-items-center justify-content-center" style="width: 16px; height: 16px; font-size: 10px;" onmousedown="event.preventDefault(); execEmailCmd('hiliteColor', 'transparent')" title="Прибрати фон">✕</button>
+                    </div>
+
+                    <!-- Списки -->
+                    <div class="btn-group btn-group-sm" role="group">
+                        <button type="button" class="btn btn-outline-dark py-0.5 px-2" onmousedown="event.preventDefault(); execEmailCmd('insertUnorderedList')" title="Маркований список">• Список</button>
+                        <button type="button" class="btn btn-outline-dark py-0.5 px-2" onmousedown="event.preventDefault(); execEmailCmd('insertOrderedList')" title="Нумерований список">1. Список</button>
+                    </div>
+
+                    <!-- Вирівнювання -->
+                    <div class="btn-group btn-group-sm" role="group">
+                        <button type="button" class="btn btn-outline-dark py-0.5 px-1.5" onmousedown="event.preventDefault(); execEmailCmd('justifyLeft')" title="Ліворуч">⬅</button>
+                        <button type="button" class="btn btn-outline-dark py-0.5 px-1.5" onmousedown="event.preventDefault(); execEmailCmd('justifyCenter')" title="По центру">⬌</button>
+                        <button type="button" class="btn btn-outline-dark py-0.5 px-1.5" onmousedown="event.preventDefault(); execEmailCmd('justifyRight')" title="Праворуч">➡</button>
+                    </div>
+
+                    <!-- Посилання та фірмова рамка -->
+                    <button type="button" class="btn btn-sm btn-outline-primary py-0.5 px-2" onmousedown="event.preventDefault(); insertEmailLink()" title="Вставити посилання">🔗 Посилання</button>
+                    <button type="button" class="btn btn-sm btn-outline-danger py-0.5 px-2 fw-semibold" onmousedown="event.preventDefault(); insertCalloutBox()" title="Вставити фірмовий блок-акцент із червоною лінією (як у Word)">🟥 Блок-акцент</button>
+
+                    <!-- Скасувати / Очистити -->
+                    <div class="btn-group btn-group-sm ms-auto" role="group">
+                        <button type="button" class="btn btn-outline-secondary py-0.5 px-1.5" onmousedown="event.preventDefault(); execEmailCmd('undo')" title="Скасувати (Ctrl+Z)">↩</button>
+                        <button type="button" class="btn btn-outline-secondary py-0.5 px-1.5" onmousedown="event.preventDefault(); execEmailCmd('redo')" title="Повторити (Ctrl+Y)">↪</button>
+                        <button type="button" class="btn btn-outline-secondary py-0.5 px-2" onmousedown="event.preventDefault(); execEmailCmd('removeFormat')" title="Очистити форматування виділеного тексту">Tx</button>
+                    </div>
+                </div>
+
+                <!-- ПОЛЕ ВІЗУАЛЬНОГО РЕДАКТОРА -->
+                <div id="emailEditor" contenteditable="true" class="bg-white text-dark border border-top-0 rounded-bottom p-3"
+                     style="min-height: 260px; max-height: 480px; overflow-y: auto; font-family: 'Aptos', Calibri, Arial, sans-serif; font-size: 15px; line-height: 1.6; outline: none;">
+                    <p style="margin: 0 0 12px 0;">Доброго дня!</p>
+                </div>
+
+                <!-- ПРИХОВАНІ ПОЛЯ ДЛЯ ВІДПРАВКИ НА СЕРВЕР -->
+                <input type="hidden" name="body_html" id="emailBodyHtmlInput">
+                <textarea name="body" id="emailBodyTextarea" style="display: none;"></textarea>
+            </div>
+            
+            <div class="d-flex justify-content-end gap-2">
+                <button class="btn btn-sm btn-outline-secondary text-white" type="button" data-bs-toggle="collapse" data-bs-target="#emailFormCollapse">Скасувати</button>
+                <button type="submit" class="btn btn-sm btn-success fw-bold px-4 shadow-sm">🚀 Відправити лист через sales@</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="row">
+    <!-- ЛІВА КОЛОНКА -->
+    <div class="col-md-5 mb-4">
+        <div class="card shadow-sm" style="position: sticky; top: 15px; max-height: calc(100vh - 90px); display: flex; flex-direction: column;">
+            <div class="card-header bg-dark text-white py-2" style="flex-shrink: 0;">
+                <h5 class="mb-0 fs-6">⚙️ Редагувати картку: {{ client.name }}</h5>
+            </div>
+            
+            <div class="card-body p-3" style="font-size: 0.9rem; overflow-y: auto; flex-grow: 1;">
+                <form action="{{ url_for('edit_client', client_id=client.id) }}" method="POST">
+                    <div class="row g-2 mb-2">
+                        <div class="col-7">
+                            <label class="form-label mb-1"><b>Назва компанії *</b></label>
+                            <input type="text" name="name" class="form-control form-control-sm" value="{{ client.name }}" required>
+                        </div>
+                        <div class="col-5">
+                            <label class="form-label mb-1 text-primary"><b>📅 Дата додавання</b></label>
+                           <input type="date" name="created_at" class="form-control form-control-sm fw-bold border-primary" value="{{ client.created_at or '' }}">
+                        </div>
+                    </div>
+                    
+                    <div class="mb-2">
+                        <label class="form-label mb-1"><b>Зацікавленість *</b></label>
+                        <select name="interest_level" id="client_interest_level" class="form-select form-select-sm fw-semibold" onchange="toggleDealStageVisibility()" required>
+                            <option value="не опрацьовано" {% if client.interest_level == 'не опрацьовано' %}selected{% endif %}>Прозорий — не опрацьовано</option>
+                            <option value="немає зацікавленості" {% if client.interest_level == 'немає зацікавленості' %}selected{% endif %}>Синій — немає</option>
+                            <option value="середня зацікавленість" {% if client.interest_level == 'середня зацікавленість' %}selected{% endif %}>Жовтий — середня</option>
+                            <option value="зацікавленість" {% if client.interest_level == 'зацікавленість' %}selected{% endif %}>🟢 Зелений — висока</option>
+                        </select>
+                    </div>
+
+                    <div id="deal_stage_container" class="mb-2 p-2 bg-success-subtle border border-success rounded-3" style="display: none;">
+                        <label class="form-label mb-1 fw-bold text-success-emphasis small">🎯 Етап угоди (Воронка продажу):</label>
+                        <select name="deal_stage" id="client_deal_stage" class="form-select form-select-sm fw-bold"
+                                data-prev-stage="{{ client.deal_stage or 'none' }}"
+                                onchange="handleDealStageChange(this)">
+                            <option value="none" {% if client.deal_stage == 'none' or not client.deal_stage %}selected{% endif %}>⚪ Немає активної угоди</option>
+                            <option value="request" {% if client.deal_stage == 'request' %}selected{% endif %}>📩 1. Запит на підбір запчастин</option>
+                            <option value="kp_sent" {% if client.deal_stage == 'kp_sent' %}selected{% endif %}>📋 2. КП надіслано</option>
+                            <option value="invoice_sent" {% if client.deal_stage == 'invoice_sent' %}selected{% endif %}>📄 3. Рахунок надіслано</option>
+                            <option value="paid" {% if client.deal_stage == 'paid' %}selected{% endif %}>💰 4. Оплачено</option>
+                            <option value="shipped" {% if client.deal_stage == 'shipped' %}selected{% endif %}>📦 5. Відвантажено</option>
+                            <option value="refused" {% if client.deal_stage == 'refused' %}selected{% endif %}>❌ Відмова</option>
+                        </select>
+                    </div>
+
+                    <div class="mb-2 p-2 bg-primary-subtle border border-primary rounded-3">
+                        <div class="row g-2">
+                            <div class="col-7">
+                                <label class="form-label mb-1 fw-bold text-primary-emphasis small">✋ Ручний ABC (Потенціал):</label>
+                                <select name="manual_abc" class="form-select form-select-sm fw-bold border-primary">
+                                    <option value="" {% if not client.manual_abc %}selected{% endif %}>⚪ Не вказано</option>
+                                    <option value="A" {% if client.manual_abc == 'A' %}selected{% endif %}>🅰️ A — Ключовий (VIP)</option>
+                                    <option value="B" {% if client.manual_abc == 'B' %}selected{% endif %}>🅱️ B — Середній (Ріст)</option>
+                                    <option value="C" {% if client.manual_abc == 'C' %}selected{% endif %}>🅲 C — Базовий</option>
+                                </select>
+                            </div>
+                            <div class="col-5">
+                                <label class="form-label mb-1 fw-bold text-primary-emphasis small" title="Залиште порожнім для автоматичного підрахунку">🏆 Угод (вручну):</label>
+                                <input type="number" min="0" name="manual_deals_count" class="form-control form-control-sm fw-bold border-primary text-center"
+                                       value="{{ client.manual_deals_count if client.manual_deals_count is not none and client.manual_deals_count != '' else '' }}"
+                                       placeholder="Авто ({{ auto_deal_count or 0 }})">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="mb-2">
+                        <label class="form-label mb-1"><b>Реєстрація на сайті MAYER PRO</b></label>
+                        <select name="mayer_reg" class="form-select form-select-sm">
+                            <option value="Так" {% if client.mayer_reg == 'Так' %}selected{% endif %}>Так</option>
+                            <option value="Ні" {% if client.mayer_reg == 'Ні' or not client.mayer_reg %}selected{% endif %}>Ні</option>
+                        </select>
+                    </div>
+                    
+                    <div class="mb-2 p-2 bg-warning-subtle border border-warning rounded-3">
+                        <label class="form-label mb-1 fw-bold text-dark">🇮🇹 Зустріч EIMA (Болонья)</label>
+                        <select name="eima_meeting" class="form-select form-select-sm fw-bold border-warning text-dark">
+                            <option value="" {% if not client.eima_meeting %}selected{% endif %}>❌ Ні</option>
+                            <option value="10 листопада" {% if client.eima_meeting == '10 листопада' %}selected{% endif %}>📅 Так - 10 листопада</option>
+                            <option value="11 листопада" {% if client.eima_meeting == '11 листопада' %}selected{% endif %}>📅 Так - 11 листопада</option>
+                            <option value="12 листопада" {% if client.eima_meeting == '12 листопада' %}selected{% endif %}>📅 Так - 12 листопада</option>
+                            <option value="13 листопада" {% if client.eima_meeting == '13 листопада' %}selected{% endif %}>📅 Так - 13 листопада</option>
+                            <option value="14 листопада" {% if client.eima_meeting == '14 листопада' %}selected{% endif %}>📅 Так - 14 листопада</option>
+                        </select>
+                    </div>
+
+                    <!-- ЦІЛЬОВА КП (АКЦІЯ / ПЕРЕДСЕЗОН) -->
+                    <div class="mb-2 p-2 bg-info-subtle border border-info rounded-3">
+                        <label class="form-label mb-1 fw-bold text-dark d-flex justify-content-between align-items-center">
+                            <span>🎯 Цільова КП (Акція / Передсезон)</span>
+                            {% if client.promo_offer_brand or client.promo_offer_part %}
+                            <button type="button" class="btn btn-xs btn-outline-danger py-0 px-1" style="font-size: 0.7rem;" onclick="document.getElementById('promo_offer_brand').value=''; document.getElementById('promo_offer_part').value='';" title="Очистити поля КП">✕ Очистити</button>
+                            {% endif %}
+                        </label>
+                        <div class="row g-1">
+                            <div class="col-6">
+                                <select name="promo_offer_brand" id="promo_offer_brand" class="form-select form-select-sm fw-bold border-info text-dark">
+                                    <option value="" {% if not client.promo_offer_brand %}selected{% endif %}>-- Оберіть бренд --</option>
+                                    <option value="Vaderstad" {% if client.promo_offer_brand == 'Vaderstad' %}selected{% endif %}>Vaderstad</option>
+                                    <option value="Pottinger" {% if client.promo_offer_brand == 'Pottinger' %}selected{% endif %}>Pottinger</option>
+                                    <option value="Kverneland" {% if client.promo_offer_brand == 'Kverneland' %}selected{% endif %}>Kverneland</option>
+                                    <option value="Gaspardo" {% if client.promo_offer_brand == 'Gaspardo' %}selected{% endif %}>Gaspardo</option>
+                                    <option value="Horsch" {% if client.promo_offer_brand == 'Horsch' %}selected{% endif %}>Horsch</option>
+                                </select>
+                            </div>
+                            <div class="col-6">
+                                <input type="text" name="promo_offer_part" id="promo_offer_part" class="form-control form-control-sm border-info fw-bold" value="{{ client.promo_offer_part or '' }}" placeholder="Артикул (якщо є)...">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="mb-2">
+                        <label class="form-label mb-1"><b>Тип покупця</b></label>
+                        <select name="buyer_type" class="form-select form-select-sm">
+                            <option value="не вказано" {% if client.buyer_type == 'не вказано' or not client.buyer_type %}selected{% endif %}>не вказано</option>
+                            <option value="інтернет-магазин" {% if client.buyer_type == 'інтернет-магазин' %}selected{% endif %}>інтернет-магазин</option>
+                            <option value="гуртовий клієнт" {% if client.buyer_type == 'гуртовий клієнт' %}selected{% endif %}>гуртовий клієнт</option>
+                            <option value="фермерське господарство" {% if client.buyer_type == 'фермерське господарство' %}selected{% endif %}>фермерське господарство</option>
+                            <option value="виробник" {% if client.buyer_type == 'виробник' %}selected{% endif %}>виробник</option>
+                            <option value="надання послуг" {% if client.buyer_type == 'надання послуг' %}selected{% endif %}>надання послуг</option>
+                            <option value="роздрібний покупець" {% if client.buyer_type == 'роздрібний покупець' %}selected{% endif %}>роздрібний покупець</option>
+                            <option value="Дилер сг техніки" {% if client.buyer_type == 'Дилер сг техніки' %}selected{% endif %}>Дилер сг техніки</option>
+                        </select>
+                    </div>
+
+                    <div class="mb-2">
+                        <label class="form-label mb-1"><b>Канал залучення</b></label>
+                        <select name="acquisition_channel" class="form-select form-select-sm fw-semibold">
+                            <option value="" {% if not client.acquisition_channel %}selected{% endif %}>-- Не вказано --</option>
+                            <option value="Реклама" {% if client.acquisition_channel == 'Реклама' %}selected{% endif %}>📢 Реклама (Платний трафік)</option>
+                            <option value="Органіка" {% if client.acquisition_channel == 'Органіка' %}selected{% endif %}>🌱 Органіка (Вхідний потік)</option>
+                            <option value="Аутріч" {% if client.acquisition_channel == 'Аутріч' %}selected{% endif %}>🎯 Активний пошук (Аутріч)</option>
+                            <option value="Наявна база" {% if client.acquisition_channel == 'Наявна база' %}selected{% endif %}>🔄 Повторні продажі (Наявна база)</option>
+                        </select>
+                    </div>
+
+                    <!-- ПРІОРИТЕТНІ БРЕНДИ -->
+                    <div class="mb-2">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <label class="form-label mb-0"><b>Пріоритетні бренди</b></label>
+                            {% if client.website %}
+                            <button type="button" class="btn btn-xs btn-outline-primary py-0 px-2 fw-semibold" id="btnAiBrands" onclick="runAiBrandDetection({{ client.id }})" title="Gemini перевірить сайт та оновить бренди і aftermarket операторів">
+                                ✨ ШІ-Аналіз (Бренди & Aftermarket)
+                            </button>
+                            {% endif %}
+                        </div>
+                        <div class="p-2 border rounded bg-light d-flex flex-wrap gap-3" style="font-size: 0.85rem;">
+                            {% set cb = client.brands or '' %}
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" name="brands" value="Vaderstad" id="b_vaderstad" {% if 'Vaderstad' in cb %}checked{% endif %}>
+                                <label class="form-check-label" for="b_vaderstad">Vaderstad</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" name="brands" value="Gaspardo" id="b_gaspardo" {% if 'Gaspardo' in cb %}checked{% endif %}>
+                                <label class="form-check-label" for="b_gaspardo">Gaspardo</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" name="brands" value="Horsch" id="b_horsch" {% if 'Horsch' in cb or 'HORSCH' in cb %}checked{% endif %}>
+                                <label class="form-check-label" for="b_horsch">Horsch</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" name="brands" value="Kverneland" id="b_kverneland" {% if 'Kverneland' in cb %}checked{% endif %}>
+                                <label class="form-check-label" for="b_kverneland">Kverneland</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" name="brands" value="Pottinger" id="b_pottinger" {% if 'Pottinger' in cb %}checked{% endif %}>
+                                <label class="form-check-label" for="b_pottinger">Pottinger</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" name="brands" value="Інші" id="b_other" {% if 'Інші' in cb %}checked{% endif %}>
+                                <label class="form-check-label" for="b_other">Інші</label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- AFTERMARKET ОПЕРАТОРИ -->
+                    <div class="mb-2">
+                        <label class="form-label mb-1 fw-bold text-dark d-flex justify-content-between align-items-center">
+                            <span>⚙️ Співпраця з Aftermarket</span>
+                            <small class="text-muted fw-normal" style="font-size: 0.75rem;">клікніть тег для додавання</small>
+                        </label>
+                        
+                        <div class="mb-1.5 d-flex flex-wrap gap-1">
+                            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size: 0.78rem;" onclick="addAftermarketTag('Granit Parts')">+ Granit</button>
+                            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size: 0.78rem;" onclick="addAftermarketTag('Kramp')">+ Kramp</button>
+                            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size: 0.78rem;" onclick="addAftermarketTag('Industriehof')">+ Industriehof</button>
+                            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size: 0.78rem;" onclick="addAftermarketTag('Bepco')">+ Bepco</button>
+                            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size: 0.78rem;" onclick="addAftermarketTag('Bellota')">+ Bellota</button>
+                            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size: 0.78rem;" onclick="addAftermarketTag('Frank Walz')">+ Frank Walz</button>
+                            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size: 0.78rem;" onclick="addAftermarketTag('Molbro')">+ Molbro</button>
+                            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size: 0.78rem;" onclick="addAftermarketTag('Waryński')">+ Waryński</button>
+                            <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" style="font-size: 0.78rem;" onclick="addAftermarketTag('Тільки оригінал (OEM)')">+ OEM</button>
+                        </div>
+
+                        <input type="text" id="aftermarket_companies" name="aftermarket_companies" 
+                               value="{{ client.aftermarket_companies if client.aftermarket_companies and client.aftermarket_companies != '-' else '' }}" 
+                               class="form-control form-control-sm" 
+                               placeholder="Напр: Granit Parts, Bellota або нотатка...">
+                    </div>
+
+                    <div class="mb-2">
+                        <label class="form-label mb-1">Веб-сайт</label>
+                        <input type="text" name="website" id="client_website_input" class="form-control form-control-sm" value="{{ client.website or '' }}" placeholder="www.example.com">
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label mb-1">Країна</label>
+                        <input type="text" name="country" class="form-control form-control-sm" value="{{ client.country }}">
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label mb-1">Адреса</label>
+                        <input type="text" name="address" class="form-control form-control-sm" value="{{ client.address }}">
+                    </div>
+
+                    <h6 class="text-danger mt-3 border-bottom pb-1 mb-1">👤 Контактна особа №1</h6>
+                    <div class="mb-1"><input type="text" name="contact_person" class="form-control form-control-sm" value="{{ client.contact_person }}" placeholder="Ім'я"></div>
+                    <div class="mb-1"><input type="text" name="position" class="form-control form-control-sm" value="{{ client.position }}" placeholder="Посада"></div>
+                    <div class="mb-1"><input type="text" name="phone" class="form-control form-control-sm" value="{{ client.phone }}" placeholder="Телефон"></div>
+                    <div class="mb-1"><input type="text" name="whatsapp_1" class="form-control form-control-sm border-success text-success fw-bold" value="{{ client.whatsapp_1 or '' }}" placeholder="🟢 WhatsApp №1"></div>
+                    <div class="mb-2"><input type="email" name="email" class="form-control form-control-sm" value="{{ client.email }}" placeholder="Email"></div>
+
+                    <h6 class="text-danger mt-3 border-bottom pb-1 mb-1">👤 Контактна особа №2</h6>
+                    <div class="mb-1"><input type="text" name="contact_person_2" class="form-control form-control-sm" value="{{ client.contact_person_2 }}" placeholder="Ім'я"></div>
+                    <div class="mb-1"><input type="text" name="position_2" class="form-control form-control-sm" value="{{ client.position_2 }}" placeholder="Посада"></div>
+                    <div class="mb-1"><input type="text" name="phone_2" class="form-control form-control-sm" value="{{ client.phone_2 }}" placeholder="Телефон"></div>
+                    <div class="mb-1"><input type="text" name="whatsapp_2" class="form-control form-control-sm border-success text-success fw-bold" value="{{ client.whatsapp_2 or '' }}" placeholder="🟢 WhatsApp №2"></div>
+                    <div class="mb-2"><input type="email" name="email_2" class="form-control form-control-sm" value="{{ client.email_2 }}" placeholder="Email"></div>
+
+                    <h6 class="text-primary mt-3 border-bottom pb-1 mb-1 d-flex justify-content-between align-items-center">
+                        <span>📅 Планування наступної дії</span>
+                        <button type="button" class="btn btn-xs btn-outline-primary py-0 px-1" data-bs-toggle="modal" data-bs-target="#workloadModal" onclick="renderWorkloadCalendar()">
+                            📊 Календар навантаження
+                        </button>
+                    </h6>
+                    <div class="row g-2">
+                        <div class="col-6">
+                            <input type="date" name="next_event_date" id="next_event_date_input" class="form-control form-control-sm fw-bold" value="{{ client.next_event_date }}" onchange="checkWorkload(this.value)">
+                        </div>
+                        <div class="col-6">
+                            <select name="next_event_type" id="next_event_type_select" class="form-select form-select-sm">
+                                <option value="" {% if not client.next_event_type %}selected{% endif %}>-- Оберіть дію --</option>
+                                <option value="call" {% if client.next_event_type == 'call' %}selected{% endif %}>📞 Дзвінок</option>
+                                <option value="visit" {% if client.next_event_type == 'visit' %}selected{% endif %}>🚗 Візит</option>
+                                <option value="email" {% if client.next_event_type == 'email' %}selected{% endif %}>✉️ Лист</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div id="workload_badge_box" class="mt-1" style="font-size: 0.78rem;"></div>
+
+                    <div class="mt-3">
+                        <button type="submit" class="btn btn-sm btn-danger w-100 fw-bold">💾 Зберегти зміни</button>
+                    </div>
+                </form>
+
+                <form action="{{ url_for('delete_client', client_id=client.id) }}" method="POST" class="mt-2" onsubmit="return confirm('⚠️ УВАГА! Ви дійсно бажаєте остаточно видалити цього клієнта та всю пов\'язану історію розмов? Цю дію не можна буде скасувати!');">
+                    <button type="submit" class="btn btn-sm btn-outline-danger w-100 fw-bold" style="font-size: 0.8rem;">❌ Видалити клієнта з бази</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- ПРАВА КОЛОНКА -->
+    <div class="col-md-7">
+        <!-- БЛОК ІНВОЙСІВ КЛІЄНТА (PDF / ВРУЧНУ) + ПОРІВНЯННЯ З УПУЩЕНИМ ПОПИТОМ -->
+        <div class="card shadow-sm mb-3 border-primary">
+            <div class="card-header bg-primary text-white py-1.5 fw-bold d-flex justify-content-between align-items-center flex-wrap gap-1">
+                <span>🧾 Інвойси клієнта (Фактичні продажі · {{ client_invoices|length }})</span>
+                <div class="d-flex align-items-center gap-1.5">
+                    <span class="badge bg-white text-primary font-monospace" title="Без урахування доставки (ігноровано: {{ '{:,.2f}'.format(invoices_shipping_sum or 0) }} €)">Продано (товари): {{ "{:,.2f}".format(invoices_goods_sum or 0) }} €</span>
+                    <button type="button" class="btn btn-xs btn-light text-dark fw-bold py-0 px-2" data-bs-toggle="collapse" data-bs-target="#manualInvoiceFormCollapse">
+                        ➕ Вручну
+                    </button>
+                </div>
+            </div>
+            <div class="card-body p-2.5 bg-light" style="font-size: 0.84rem;">
+                {% if request.args.get('inv_uploaded') %}
+                <div class="alert alert-success alert-dismissible fade show py-1.5 px-2.5 mb-2 small" role="alert">
+                    ✅ Успішно завантажено та розпізнано інвойсів: <strong>{{ request.args.get('inv_uploaded') }}</strong>
+                    <button type="button" class="btn-close py-1.5" data-bs-dismiss="alert" aria-label="Close"></button>
+                </div>
+                {% endif %}
+
+                <!-- Порівняння продажів по інвойсах (без доставки) з упущеним попитом цього клієнта -->
+                {% set total_cli_demand = (invoices_goods_sum or 0) + (client_lost_total or 0) %}
+                {% set sales_share_pct = ((invoices_goods_sum or 0) / total_cli_demand * 100) if total_cli_demand > 0 else 0 %}
+                {% if total_cli_demand > 0 %}
+                <div class="bg-white border rounded p-2 mb-2">
+                    <div class="d-flex justify-content-between align-items-center small mb-1 flex-wrap gap-1">
+                        <span>🟢 Інвойси (без дост.): <strong class="text-success font-monospace">{{ "{:,.2f}".format(invoices_goods_sum or 0) }} €</strong>{% if (invoices_shipping_sum or 0) > 0 %} <span class="text-muted">(доставка {{ "{:,.2f}".format(invoices_shipping_sum) }} € ігнор.)</span>{% endif %}</span>
+                        <span>🔴 Упущено: <strong class="text-danger font-monospace">{{ "{:,.2f}".format(client_lost_total or 0) }} €</strong></span>
+                        <span class="badge bg-dark-subtle text-dark font-monospace">Реалізація: {{ "{:.1f}".format(sales_share_pct) }}%</span>
+                    </div>
+                    <div class="progress" style="height: 8px;">
+                        <div class="progress-bar bg-success" style="width: {{ sales_share_pct }}%;" title="Продажі по інвойсах"></div>
+                        <div class="progress-bar bg-danger" style="width: {{ 100 - sales_share_pct }}%;" title="Упущений попит"></div>
+                    </div>
+                </div>
+                {% endif %}
+
+                <!-- Форма завантаження PDF інвойсів -->
+                <form action="/upload_client_invoice/{{ client.id }}" method="POST" enctype="multipart/form-data" class="mb-2">
+                    <div class="row g-1.5 align-items-center">
+                        <div class="col-md-7">
+                            <input type="file" name="invoice_files" class="form-control form-control-sm" accept=".pdf" multiple required>
+                        </div>
+                        <div class="col-md-5">
+                            <button type="submit" class="btn btn-sm btn-primary fw-bold w-100">📄 Завантажити PDF-інвойс(и)</button>
+                        </div>
+                    </div>
+                    <div class="d-flex flex-wrap gap-3 mt-1.5 align-items-center">
+                        <div class="form-check mb-0">
+                            <input class="form-check-input" type="checkbox" name="overwrite_existing" id="invOverwriteCb" checked>
+                            <label class="form-check-label small text-muted" for="invOverwriteCb">Оновити при збігу №</label>
+                        </div>
+                        <div class="form-check mb-0">
+                            <input class="form-check-input" type="checkbox" name="add_to_finance" id="invAddFinanceCb" checked>
+                            <label class="form-check-label small text-success fw-semibold" for="invAddFinanceCb">🔄 Оновити «Річний план» (замінити факт за рік сумою інвойсів без доставки)</label>
+                        </div>
+                    </div>
+                </form>
+
+                <!-- Згорнута форма ручного додавання інвойсу -->
+                <div class="collapse mb-2" id="manualInvoiceFormCollapse">
+                    <div class="p-2 bg-white border rounded">
+                        <div class="fw-bold small text-primary mb-1.5">➕ Додати інвойс вручну</div>
+                        <form action="/add_client_invoice_manual/{{ client.id }}" method="POST">
+                            <div class="row g-1.5 mb-1.5">
+                                <div class="col-4"><input type="text" name="invoice_number" class="form-control form-control-sm fw-bold" placeholder="№ інвойсу *" required></div>
+                                <div class="col-4"><input type="date" name="invoice_date" class="form-control form-control-sm" value="{{ today_date or '' }}"></div>
+                                <div class="col-4"><input type="text" name="note" class="form-control form-control-sm" placeholder="Примітка"></div>
+                            </div>
+                            <div class="row g-1.5 mb-1.5">
+                                <div class="col-3"><input type="text" name="article" class="form-control form-control-sm" placeholder="Артикул"></div>
+                                <div class="col-4"><input type="text" name="description" class="form-control form-control-sm" placeholder="Опис деталі"></div>
+                                <div class="col-2"><input type="number" step="0.01" min="0" name="quantity" class="form-control form-control-sm text-center" value="1" placeholder="К-сть"></div>
+                                <div class="col-3"><input type="number" step="0.01" min="0" name="unit_price" class="form-control form-control-sm text-end" placeholder="Ціна €"></div>
+                            </div>
+                            <div class="d-flex justify-content-between align-items-center">
+                                <div class="form-check mb-0">
+                                    <input class="form-check-input" type="checkbox" name="is_service" id="manInvServiceCb">
+                                    <label class="form-check-label small text-muted" for="manInvServiceCb">🚚 Це доставка/послуга</label>
+                                </div>
+                                <button type="submit" class="btn btn-xs btn-success fw-bold px-3 py-0.5">💾 Зберегти інвойс</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+
+                <!-- Список завантажених інвойсів -->
+                {% if client_invoices %}
+                <div class="border-top pt-2" style="max-height: 310px; overflow-y: auto;">
+                    {% for inv in client_invoices %}
+                    <div class="bg-white border rounded mb-1.5 p-2">
+                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-1">
+                            <div>
+                                <button type="button" class="btn btn-xs btn-outline-primary py-0 px-1.5 fw-bold me-1" onclick="const el=document.getElementById('inv-items-{{ inv.id }}'); el.style.display = el.style.display === 'none' ? 'block' : 'none';">
+                                    📋 № {{ inv.invoice_number }}
+                                </button>
+                                <span class="badge bg-light text-dark border font-monospace">{{ inv.invoice_date or '—' }}</span>
+                                <strong class="text-success font-monospace ms-1">{{ "{:,.2f}".format(inv.goods_amount) }} €</strong>
+                                {% if inv.shipping_amount > 0 %}
+                                    <span class="badge bg-light text-muted border ms-1" style="font-size: 0.68rem;" title="Оплата за доставку ігнорується у продажах і річному плані">🚚 дост. {{ "{:,.2f}".format(inv.shipping_amount) }} € ігнор.</span>
+                                {% endif %}
+                                <span class="badge bg-secondary-subtle text-dark border ms-1">{{ inv['items']|length }} поз.</span>
+                            </div>
+                            <div class="d-flex gap-1">
+                                <button type="button" class="btn btn-xs btn-outline-secondary py-0 px-1.5" onclick="const el=document.getElementById('inv-items-{{ inv.id }}'); el.style.display = el.style.display === 'none' ? 'block' : 'none';" title="Показати / сховати позиції">👁️</button>
+                                <form action="/delete_client_invoice/{{ inv.id }}" method="POST" class="m-0" onsubmit="return confirm('Видалити інвойс № {{ inv.invoice_number }} та всі його позиції?');">
+                                    <input type="hidden" name="client_id" value="{{ client.id }}">
+                                    <button type="submit" class="btn btn-xs btn-outline-danger py-0 px-1.5" title="Видалити інвойс">🗑️</button>
+                                </form>
+                            </div>
+                        </div>
+
+                        <div id="inv-items-{{ inv.id }}" class="mt-2 pt-1.5 border-top" style="display: none;">
+                            <table class="table table-sm table-bordered mb-1.5 align-middle" style="font-size: 0.76rem;">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>Код</th>
+                                        <th>Опис</th>
+                                        <th class="text-center">К-сть</th>
+                                        <th class="text-end">Ціна €</th>
+                                        <th class="text-end">Сума €</th>
+                                        <th class="text-center"></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for it in inv['items'] %}
+                                    <tr class="{% if it.is_service %}table-light text-muted{% endif %}">
+                                        <td class="font-monospace fw-bold text-nowrap">
+                                            {% if it.is_service %}<span class="badge bg-secondary-subtle text-muted border">🚚 Доставка (ігнор.)</span>{% else %}{{ it.article or '—' }}{% endif %}
+                                            {% if it.in_lost_demand %}
+                                                <span class="badge bg-warning text-dark" style="font-size: 0.62rem;" title="Цей OEM-артикул також був у журналі упущеного попиту клієнта">🔥 Дефіцит</span>
+                                            {% endif %}
+                                        </td>
+                                        <td>
+                                            {{ it.description or '—' }}
+                                            {% if it.part_group %}<div class="text-muted" style="font-size: 0.68rem;">📂 {{ it.part_group }}</div>{% endif %}
+                                        </td>
+                                        <td class="text-center text-nowrap">{{ "{:g}".format(it.quantity) }}</td>
+                                        <td class="text-end font-monospace text-nowrap {% if it.is_service %}text-decoration-line-through text-muted{% endif %}">{{ "{:,.2f}".format(it.unit_price) }}</td>
+                                        <td class="text-end font-monospace fw-bold text-nowrap {% if it.is_service %}text-decoration-line-through text-muted fw-normal{% endif %}">{{ "{:,.2f}".format(it.amount) }}</td>
+                                        <td class="text-center">
+                                            <form action="/delete_invoice_item/{{ it.id }}" method="POST" class="m-0" onsubmit="return confirm('Видалити позицію?');">
+                                                <input type="hidden" name="client_id" value="{{ client.id }}">
+                                                <button type="submit" class="btn btn-xs btn-outline-danger py-0 px-1" style="font-size: 0.68rem;">✕</button>
+                                            </form>
+                                        </td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                            <!-- Додати позицію до інвойсу -->
+                            <form action="/add_invoice_item/{{ inv.id }}" method="POST" class="row g-1 align-items-center">
+                                <input type="hidden" name="client_id" value="{{ client.id }}">
+                                <div class="col-3"><input type="text" name="article" class="form-control form-control-sm py-0" style="font-size: 0.74rem;" placeholder="+ Код"></div>
+                                <div class="col-4"><input type="text" name="description" class="form-control form-control-sm py-0" style="font-size: 0.74rem;" placeholder="Опис" required></div>
+                                <div class="col-2"><input type="number" step="0.01" min="0" name="quantity" class="form-control form-control-sm py-0 text-center" style="font-size: 0.74rem;" value="1"></div>
+                                <div class="col-2"><input type="number" step="0.01" min="0" name="unit_price" class="form-control form-control-sm py-0 text-end" style="font-size: 0.74rem;" placeholder="Ціна €" required></div>
+                                <div class="col-1"><button type="submit" class="btn btn-xs btn-success py-0 px-1.5 w-100">+</button></div>
+                            </form>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <div class="text-muted small text-center py-1">Інвойси ще не завантажені. Додайте PDF-інвойс вище для обліку продажів і порівняння з упущеним попитом.</div>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="card shadow-sm mb-3 border-danger">
+            <div class="card-header bg-danger text-white py-1.5 fw-bold d-flex justify-content-between align-items-center">
+                <span>📦 Зафіксувати відсутній товар (упущений попит)</span>
+                <span class="badge bg-white text-danger font-monospace" id="cli_ld_preview_badge">Упущена вигода: 0.00 €</span>
+            </div>
+            <div class="card-body p-2 bg-light" style="font-size: 0.85rem;">
+                <datalist id="client_ld_brands_list">
+                    <option value="Vaderstad"></option>
+                    <option value="Horsch"></option>
+                    <option value="Pottinger"></option>
+                    <option value="Gaspardo"></option>
+                    <option value="Kverneland"></option>
+                    <option value="Bednar"></option>
+                </datalist>
+                <form action="/add_lost_demand" method="POST">
+                    <input type="hidden" name="client_id" value="{{ client.id }}">
+                    <div class="row g-2">
+                        <div class="col-md-4">
+                            <input type="text" name="article" class="form-control form-control-sm fw-bold text-danger" placeholder="Артикул / OEM *" required>
+                        </div>
+                        <div class="col-md-5">
+                            <input type="text" name="title" id="cli_ld_title" list="client_ld_brands_list" class="form-control form-control-sm" placeholder="Назва / Бренд (оберіть або впишіть)" autocomplete="off">
+                            <div class="d-flex flex-wrap gap-1 mt-1">
+                                {% for br in ['Vaderstad', 'Horsch', 'Pottinger', 'Gaspardo', 'Kverneland', 'Bednar'] %}
+                                <button type="button" class="btn btn-outline-secondary py-0 px-1.5" style="font-size: 0.68rem; line-height: 1.35;" onclick="pickLostDemandBrand('cli_ld_title', '{{ br }}')">{{ br }}</button>
+                                {% endfor %}
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <input type="number" name="quantity" id="cli_ld_qty" class="form-control form-control-sm fw-bold text-center" value="1" min="1" placeholder="К-сть" oninput="updateClientLostDemandPreview()">
+                        </div>
+                        <div class="col-md-4">
+                            <select name="in_mayer_catalog" id="cli_ld_catalog" class="form-select form-select-sm fw-bold" title="Наявність в каталозі MAYER" onchange="toggleClientWarehouseField('cli_ld_catalog', 'cli_ld_warehouse_box', 'cli_ld_warehouse')">
+                                <option value="Ні" selected>❌ Каталог MAYER: Ні</option>
+                                <option value="Так">✅ Каталог MAYER: Так</option>
+                            </select>
+                            <div id="cli_ld_warehouse_box" class="mt-1" style="display: none;">
+                                <select name="warehouse_ukraine" id="cli_ld_warehouse" class="form-select form-select-sm fw-bold border-primary text-primary" title="Наявність на складі в Україні">
+                                    <option value="Ні" selected>🇺🇦 Склад Україна: Ні</option>
+                                    <option value="Так">🇺🇦 Склад Україна: Так</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <input type="number" step="0.01" min="0" name="price" id="cli_ld_price" class="form-control form-control-sm fw-bold" placeholder="Ціна за 1 шт., €" oninput="updateClientLostDemandPreview()">
+                        </div>
+                        <div class="col-md-4">
+                            <select name="price_source" id="cli_ld_price_source" class="form-select form-select-sm fw-semibold" title="Джерело ціни" onchange="togglePriceSourceCustom(this, 'cli_ld_price_source_custom')">
+                                <option value="" selected>🏷️ Джерело ціни...</option>
+                                <option value="MAYER PRO">MAYER PRO</option>
+                                <option value="Granit Parts">Granit Parts</option>
+                                <option value="Kramp">Kramp</option>
+                                <option value="__custom__">✏️ Вручну...</option>
+                            </select>
+                            <input type="text" name="price_source_custom" id="cli_ld_price_source_custom" class="form-control form-control-sm mt-1" style="display: none;" placeholder="Впишіть джерело ціни...">
+                        </div>
+                        <div class="col-md-4">
+                            <select name="manufacturer_type" class="form-select form-select-sm fw-semibold" title="Виробник (Оригінал / Замінник)">
+                                <option value="" selected>🏭 Виробник...</option>
+                                <option value="Оригінал">⭐ Оригінал</option>
+                                <option value="Замінник">⚙️ Замінник</option>
+                            </select>
+                        </div>
+                        <div class="col-md-8">
+                            <select name="part_group" id="cli_ld_part_group" class="form-select form-select-sm fw-semibold" title="Група запчастин" onchange="togglePriceSourceCustom(this, 'cli_ld_part_group_custom')">
+                                <option value="" selected>📂 Група запчастин...</option>
+                                {% for pg in part_groups_presets %}
+                                <option value="{{ pg }}">{{ pg }}</option>
+                                {% endfor %}
+                                <option value="__custom__">✏️ Інша група (вручну)...</option>
+                            </select>
+                            <input type="text" name="part_group_custom" id="cli_ld_part_group_custom" class="form-control form-control-sm mt-1" style="display: none;" placeholder="Впишіть групу запчастин вручну...">
+                        </div>
+                        <div class="col-md-6">
+                            <input type="text" name="machine_model_part_type" class="form-control form-control-sm" placeholder="🚜 Моделі техніки та тип деталі (напр: Bednar Atlas — ступиця диска)">
+                        </div>
+                        <div class="col-md-6">
+                            <input type="text" name="note" class="form-control form-control-sm" placeholder="Коментар (напр: запропонував аналог 428311 за 160€)">
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-sm btn-danger fw-bold w-100 mt-2">💾 Записати дефіцит</button>
+                </form>
+
+                {% if client_lost_demand %}
+                <div class="mt-2 border-top pt-2">
+                    <div class="fw-bold text-muted mb-1" style="font-size:0.78rem;">Зафіксовані дефіцитні позиції даного клієнта:</div>
+                    <ul class="list-group list-group-flush" style="font-size:0.8rem;">
+                        {% for item in client_lost_demand %}
+                        {% set is_custom_src = item.price_source and item.price_source not in ['MAYER PRO', 'Granit Parts', 'Kramp'] %}
+                        {% set is_custom_grp = item.part_group and item.part_group not in part_groups_presets %}
+                        <li class="list-group-item p-1.5">
+                            <div class="d-flex justify-content-between align-items-start gap-2">
+                                <div>
+                                    <strong class="text-danger">{{ item.article }}</strong> — {{ item.title or '' }} (<strong>{{ item.quantity }} шт.</strong>)
+                                    {% if item.in_mayer_catalog == 'Так' %}
+                                        <span class="badge bg-success-subtle text-success border border-success-subtle" style="font-size: 0.68rem;">✅ MAYER: Так</span>
+                                        {% if item.warehouse_ukraine == 'Так' %}
+                                            <span class="badge bg-primary-subtle text-primary border border-primary-subtle" style="font-size: 0.68rem;">🇺🇦 Склад UA: Так</span>
+                                        {% else %}
+                                            <span class="badge bg-light text-muted border" style="font-size: 0.68rem;">🇺🇦 Склад UA: Ні</span>
+                                        {% endif %}
+                                    {% else %}
+                                        <span class="badge bg-light text-muted border" style="font-size: 0.68rem;">❌ MAYER: Ні</span>
+                                    {% endif %}
+                                    {% if item.price_source %}
+                                        <span class="badge bg-warning-subtle text-dark border border-warning-subtle" style="font-size: 0.68rem;">🏷️ {{ item.price_source }}</span>
+                                    {% endif %}
+                                    {% if item.manufacturer_type == 'Оригінал' %}
+                                        <span class="badge bg-info-subtle text-dark border border-info-subtle" style="font-size: 0.68rem;">⭐ Оригінал</span>
+                                    {% elif item.manufacturer_type == 'Замінник' %}
+                                        <span class="badge bg-secondary-subtle text-dark border border-secondary-subtle" style="font-size: 0.68rem;">⚙️ Замінник</span>
+                                    {% endif %}
+                                    {% if item.part_group %}
+                                        <span class="badge bg-light text-dark border border-secondary-subtle" style="font-size: 0.68rem;">📂 {{ item.part_group }}</span>
+                                    {% endif %}
+                                    {% if item.machine_model_part_type %}
+                                        <div class="small text-primary-emphasis mt-0.5">🚜 {{ item.machine_model_part_type }}</div>
+                                    {% endif %}
+                                    <div class="small text-dark mt-0.5">
+                                        Ціна: <strong class="font-monospace">{{ "{:,.2f}".format(item.price or 0) }} €</strong> ·
+                                        Упущена вигода: <strong class="text-danger font-monospace">{{ "{:,.2f}".format(item.lost_value or 0) }} €</strong>
+                                    </div>
+                                    {% if item.note %}<div class="text-muted small">{{ item.note }}</div>{% endif %}
+                                </div>
+                                <div class="d-flex gap-1">
+                                    <button type="button" class="btn btn-xs btn-outline-primary py-0 px-1" onclick="const f=document.getElementById('edit-ld-{{ item.id }}'); f.style.display = f.style.display === 'none' ? 'block' : 'none';" title="Редагувати">✏️</button>
+                                    <form action="/delete_lost_demand/{{ item.id }}" method="POST" onsubmit="return confirm('Видалити?');">
+                                        <input type="hidden" name="client_id" value="{{ client.id }}">
+                                        <button type="submit" class="btn btn-xs btn-outline-danger py-0 px-1">🗑️</button>
+                                    </form>
+                                </div>
+                            </div>
+                            <div id="edit-ld-{{ item.id }}" class="mt-2 p-2 bg-white border rounded" style="display: none;">
+                                <form action="/edit_lost_demand/{{ item.id }}" method="POST">
+                                    <input type="hidden" name="client_id" value="{{ client.id }}">
+                                    <input type="hidden" name="redirect_to" value="client">
+                                    <div class="row g-1 mb-1">
+                                        <div class="col-4"><input type="text" name="article" class="form-control form-control-sm fw-bold" value="{{ item.article }}" required></div>
+                                        <div class="col-5">
+                                            <input type="text" name="title" id="edit-ld-title-{{ item.id }}" list="client_ld_brands_list" class="form-control form-control-sm" value="{{ item.title or '' }}" placeholder="Назва / Бренд" autocomplete="off">
+                                        </div>
+                                        <div class="col-3"><input type="number" name="quantity" class="form-control form-control-sm text-center" value="{{ item.quantity }}" min="1" required></div>
+                                    </div>
+                                    <div class="row g-1 mb-1">
+                                        <div class="col-4">
+                                            <select name="in_mayer_catalog" id="edit-ld-cat-{{ item.id }}" class="form-select form-select-sm" onchange="toggleClientWarehouseField('edit-ld-cat-{{ item.id }}', 'edit-ld-wh-box-{{ item.id }}', 'edit-ld-wh-{{ item.id }}')">
+                                                <option value="Ні" {% if item.in_mayer_catalog != 'Так' %}selected{% endif %}>❌ MAYER: Ні</option>
+                                                <option value="Так" {% if item.in_mayer_catalog == 'Так' %}selected{% endif %}>✅ MAYER: Так</option>
+                                            </select>
+                                            <div id="edit-ld-wh-box-{{ item.id }}" class="mt-1" style="display: {% if item.in_mayer_catalog == 'Так' %}block{% else %}none{% endif %};">
+                                                <select name="warehouse_ukraine" id="edit-ld-wh-{{ item.id }}" class="form-select form-select-sm border-primary text-primary fw-semibold">
+                                                    <option value="Ні" {% if item.warehouse_ukraine != 'Так' %}selected{% endif %}>🇺🇦 Склад UA: Ні</option>
+                                                    <option value="Так" {% if item.warehouse_ukraine == 'Так' %}selected{% endif %}>🇺🇦 Склад UA: Так</option>
+                                                </select>
+                                            </div>
+                                        </div>
+                                        <div class="col-4"><input type="number" step="0.01" min="0" name="price" class="form-control form-control-sm" value="{{ item.price or 0 }}" placeholder="Ціна €"></div>
+                                        <div class="col-4">
+                                            <select name="price_source" class="form-select form-select-sm" onchange="togglePriceSourceCustom(this, 'edit-ld-ps-custom-{{ item.id }}')">
+                                                <option value="" {% if not item.price_source %}selected{% endif %}>🏷️ Джерело...</option>
+                                                <option value="MAYER PRO" {% if item.price_source == 'MAYER PRO' %}selected{% endif %}>MAYER PRO</option>
+                                                <option value="Granit Parts" {% if item.price_source == 'Granit Parts' %}selected{% endif %}>Granit Parts</option>
+                                                <option value="Kramp" {% if item.price_source == 'Kramp' %}selected{% endif %}>Kramp</option>
+                                                <option value="__custom__" {% if is_custom_src %}selected{% endif %}>✏️ Вручну...</option>
+                                            </select>
+                                            <input type="text" name="price_source_custom" id="edit-ld-ps-custom-{{ item.id }}" class="form-control form-control-sm mt-1" value="{{ item.price_source if is_custom_src else '' }}" style="display: {% if is_custom_src %}block{% else %}none{% endif %};" placeholder="Джерело вручну...">
+                                        </div>
+                                    </div>
+                                    <div class="row g-1 mb-1">
+                                        <div class="col-4">
+                                            <select name="manufacturer_type" class="form-select form-select-sm fw-semibold">
+                                                <option value="" {% if not item.manufacturer_type %}selected{% endif %}>🏭 Виробник...</option>
+                                                <option value="Оригінал" {% if item.manufacturer_type == 'Оригінал' %}selected{% endif %}>⭐ Оригінал</option>
+                                                <option value="Замінник" {% if item.manufacturer_type == 'Замінник' %}selected{% endif %}>⚙️ Замінник</option>
+                                            </select>
+                                        </div>
+                                        <div class="col-8">
+                                            <select name="part_group" class="form-select form-select-sm fw-semibold" onchange="togglePriceSourceCustom(this, 'edit-ld-pg-custom-{{ item.id }}')">
+                                                <option value="" {% if not item.part_group %}selected{% endif %}>📂 Група запчастин...</option>
+                                                {% for pg in part_groups_presets %}
+                                                <option value="{{ pg }}" {% if item.part_group == pg %}selected{% endif %}>{{ pg }}</option>
+                                                {% endfor %}
+                                                <option value="__custom__" {% if is_custom_grp %}selected{% endif %}>✏️ Інша група (вручну)...</option>
+                                            </select>
+                                            <input type="text" name="part_group_custom" id="edit-ld-pg-custom-{{ item.id }}" class="form-control form-control-sm mt-1" value="{{ item.part_group if is_custom_grp else '' }}" style="display: {% if is_custom_grp %}block{% else %}none{% endif %};" placeholder="Група запчастин вручну...">
+                                        </div>
+                                    </div>
+                                    <div class="row g-1 mb-1">
+                                        <div class="col-7">
+                                            <input type="text" name="machine_model_part_type" class="form-control form-control-sm" value="{{ item.machine_model_part_type or '' }}" placeholder="🚜 Моделі техніки та тип деталі">
+                                        </div>
+                                        <div class="col-5">
+                                            <input type="text" name="note" class="form-control form-control-sm" value="{{ item.note or '' }}" placeholder="Коментар">
+                                        </div>
+                                    </div>
+                                    <button type="submit" class="btn btn-xs btn-success py-0 px-2 fw-bold">💾 Оновити</button>
+                                    <button type="button" class="btn btn-xs btn-secondary py-0 px-2" onclick="document.getElementById('edit-ld-{{ item.id }}').style.display='none';">Скасувати</button>
+                                </form>
+                            </div>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- БЛОК РЕЗУЛЬТАТУ РОЗМОВИ З КНОПКОЮ НЕДОДЗВОНУ -->
+        <div class="card shadow-sm mb-3">
+            <div class="card-header bg-dark text-white py-2 d-flex justify-content-between align-items-center">
+                <h5 class="mb-0 fs-6">✍️ Додати результат розмови</h5>
+                <form method="POST" class="m-0">
+                    <input type="hidden" name="contact_type" value="unanswered">
+                    <input type="hidden" name="author" id="quick_unanswered_author" value="Продажі">
+                    <input type="hidden" name="result" value="Не підіймає слухавку / Немає відповіді">
+                    <button type="submit" class="btn btn-xs btn-danger fw-bold px-2.5 py-1 shadow-xs" title="Зафіксувати недодзвон">
+                        📵 Недодзвон (Не підіймає)
+                    </button>
+                </form>
+            </div>
+            <div class="card-body p-3">
+                <form method="POST">
+                    <div class="mb-2 d-flex gap-3" style="font-size: 0.85rem;">
+                        <span class="fw-bold text-muted">Хто пише:</span>
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="author" value="Продажі" id="role_sales" checked onclick="setRole('Продажі')">
+                            <label class="form-check-label fw-bold text-primary" for="role_sales">💼 Продажі</label>
+                        </div>
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="author" value="CEO" id="role_ceo" onclick="setRole('CEO')">
+                            <label class="form-check-label fw-bold text-danger" for="role_ceo">📁 CEO</label>
+                        </div>
+                    </div>
+
+                    <div class="mb-3 d-flex flex-wrap gap-3" style="font-size: 0.85rem; border-top: 1px dashed #dee2e6; padding-top: 8px;">
+                        <span class="fw-bold text-muted">Тип контакту:</span>
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="contact_type" value="call" id="type_call" checked>
+                            <label class="form-check-label fw-bold text-dark" for="type_call">📞 Дзвінок</label>
+                        </div>
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="contact_type" value="unanswered" id="type_unanswered">
+                            <label class="form-check-label fw-bold text-danger" for="type_unanswered">📵 Недодзвон</label>
+                        </div>
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="contact_type" value="visit" id="type_visit">
+                            <label class="form-check-label fw-bold text-dark" for="type_visit">🚗 Візит</label>
+                        </div>
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="contact_type" value="email" id="type_email">
+                            <label class="form-check-label fw-bold text-dark" for="type_email">✉️ Лист</label>
+                        </div>
+                    </div>
+
+                    <div class="mb-2">
+                        <textarea name="result" id="negotiation_result_text" class="form-control" rows="3" required placeholder="Наприклад: Обговорили постачання робочих органів для Vaderstad, сформували замовлення..."></textarea>
+                    </div>
+                    <button type="submit" class="btn btn-sm btn-success fw-bold px-4">Записати в історію</button>
+                </form>
+            </div>
+        </div>
+
+        <div class="card shadow-sm">
+            <div class="card-header bg-secondary text-white py-2">
+                <h5 class="mb-0 fs-6">📜 Історія активностей клієнта</h5>
+            </div>
+            <div class="card-body p-0">
+                <div class="list-group list-group-flush" style="max-height: 65vh; overflow-y: auto;">
+                    {% for item in history %}
+                    <div class="list-group-item p-3 {% if '[📵 Недодзвон]' in (item.result or '') or '[ВІДМОВА ВІД УГОДИ]' in (item.result or '') %}bg-danger-subtle border-start border-4 border-danger{% endif %}">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <div>
+                                <span class="badge bg-dark font-monospace">🕒 {{ item.date }}</span>
+                                {% if item.author == 'CEO' %}
+                                <span class="badge bg-danger">📁 CEO</span>
+                                {% else %}
+                                <span class="badge bg-primary">💼 Продажі</span>
+                                {% endif %}
+                                {% if '[📵 Недодзвон]' in (item.result or '') %}
+                                <span class="badge bg-danger">📵 Недодзвон</span>
+                                {% endif %}
+                            </div>
+                            <div class="d-flex gap-1">
+                                <button class="btn btn-xs btn-outline-secondary py-0 px-1" style="font-size: 0.75rem;" onclick="document.getElementById('edit-neg-{{ item.id }}').style.display='block';">Редагувати</button>
+                                <form action="{{ url_for('delete_negotiation', neg_id=item.id) }}" method="POST" onsubmit="return confirm('Видалити цей запис з історії?');" style="display:inline;">
+                                    <input type="hidden" name="client_id" value="{{ client.id }}">
+                                    <button type="submit" class="btn btn-xs btn-outline-danger py-0 px-1" style="font-size: 0.75rem;">Видалити</button>
+                                </form>
+                            </div>
+                        </div>
+                        <p class="mb-0 text-dark font-medium" style="white-space: pre-line;">{{ item.result }}</p>
+                        
+                        <div id="edit-neg-{{ item.id }}" class="mt-2 p-2 bg-light border rounded" style="display:none;">
+                            <form action="{{ url_for('edit_negotiation', neg_id=item.id) }}" method="POST">
+                                <input type="hidden" name="client_id" value="{{ client.id }}">
+                                <textarea name="result" class="form-control form-control-sm mb-2" rows="2" required>{{ item.result }}</textarea>
+                                <button type="submit" class="btn btn-xs btn-success py-0 px-2">Оновити</button>
+                                <button type="button" class="btn btn-xs btn-secondary py-0 px-2" onclick="document.getElementById('edit-neg-{{ item.id }}').style.display='none';">Скасувати</button>
+                            </form>
+                        </div>
+                    </div>
+                    {% endfor %}
+                    
+                    {% if not history %}
+                    <div class="text-center text-muted py-4">Історія перемовин порожня. Запишіть перший результат вище.</div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- МОДАЛЬНІ ВІКНА -->
+<div class="modal fade" id="deactivateModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-danger">
+            <div class="modal-header bg-danger text-white py-2">
+                <h6 class="modal-title fw-bold">⛔ Деактивація клієнта (Переведення в архів)</h6>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <form action="{{ url_for('toggle_client_status', client_id=client.id) }}" method="POST">
+                <input type="hidden" name="action" value="deactivate">
+                <div class="modal-body p-3 bg-light">
+                    <p class="small text-dark mb-2">Клієнт <strong>{{ client.name }}</strong> буде прихований з головного списку та календарів, але збережеться в базі з усією історією розмов.</p>
+                    <label class="form-label mb-1 fw-bold small">Вкажіть причину деактивації:</label>
+                    <textarea name="reason" class="form-control form-control-sm" rows="3" placeholder="Наприклад: Нецільовий лід, закрили бізнес, не продають запчастини..." required></textarea>
+                </div>
+                <div class="modal-footer bg-light py-2">
+                    <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Скасувати</button>
+                    <button type="submit" class="btn btn-sm btn-danger fw-bold px-3">⛔ Підтвердити деактивацію</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="refusalModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-danger">
+            <div class="modal-header bg-danger text-white py-2">
+                <h6 class="modal-title fw-bold">❌ Відмова від угоди — вкажіть причину</h6>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form action="{{ url_for('refuse_deal', client_id=client.id) }}" method="POST" id="refusalForm">
+                <input type="hidden" name="author" id="refusal_author_input" value="Продажі">
+                <div class="modal-body p-3 bg-light">
+                    <p class="small text-dark mb-2">
+                        Опишіть причину відмови клієнта <strong>{{ client.name }}</strong>. Інформація автоматично збережеться в історії розмов.
+                    </p>
+                    <label class="form-label mb-1 fw-bold small">Причина відмови *</label>
+                    <textarea name="reason" id="refusal_reason_text" class="form-control form-control-sm" rows="3" placeholder="Наприклад: Висока ціна, купили у конкурентів, довгий термін доставки..." required></textarea>
+                </div>
+                <div class="modal-footer bg-light py-2">
+                    <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Скасувати</button>
+                    <button type="submit" class="btn btn-sm btn-danger fw-bold px-3">💾 Зберегти відмову</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="workloadModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-primary">
+            <div class="modal-header bg-primary text-white py-2">
+                <h6 class="modal-title fw-bold">📅 Оберіть вільну дату (Завантаженість подій)</h6>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body p-2 bg-light">
+                <div class="d-flex justify-content-between align-items-center mb-2 px-2">
+                    <button type="button" class="btn btn-xs btn-dark fw-bold px-2 py-1" onclick="changeWMonth(-1)">◀</button>
+                    <h6 id="wMonthTitle" class="mb-0 fw-bold font-monospace">---</h6>
+                    <button type="button" class="btn btn-xs btn-dark fw-bold px-2 py-1" onclick="changeWMonth(1)">▶</button>
+                </div>
+                <table class="table table-bordered text-center align-middle bg-white shadow-xs table-sm mb-1" style="font-size: 0.85rem; table-layout: fixed; width: 100%;">
+                    <thead class="table-secondary fw-bold">
+                        <tr>
+                            <th>Пн</th><th>Вт</th><th>Ср</th><th>Чт</th><th>Пт</th><th class="text-danger">Сб</th><th class="text-danger">Нд</th>
+                        </tr>
+                    </thead>
+                    <tbody id="wCalendarBody"></tbody>
+                </table>
+                <div class="d-flex justify-content-around mt-2 small text-muted" style="font-size:0.75rem;">
+                    <span>🟢 0-10 подій (Вільний день)</span>
+                    <span>🟡 11-15 подій (Помірне)</span>
+                    <span>🔴 15+ подій (Завантажений)</span>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    const eventsByDate = JSON.parse({{ json_events_by_date | tojson | safe }});
+    let emailTemplatesList = JSON.parse({{ json_email_templates | tojson | safe }});
+    const currentClientContactName = {{ (client.contact_person or '') | tojson | safe }};
+    const currentClientCompanyName = {{ (client.name or '') | tojson | safe }};
+
+    function execEmailCmd(cmd, value = null) {
+        const editor = document.getElementById('emailEditor');
+        if (!editor) return;
+        editor.focus();
+        document.execCommand(cmd, false, value);
+    }
+
+    function insertEmailLink() {
+        const url = prompt('Введіть URL посилання (наприклад, https://mayer-pro.com):', 'https://');
+        if (url && url.trim() !== '' && url.trim() !== 'https://') {
+            execEmailCmd('createLink', url.trim());
+        }
+    }
+
+    function insertCalloutBox() {
+        const boxHtml = `<div style="background-color: #F5F5F7; border-left: 4px solid #C8102E; padding: 14px 18px; margin: 12px 0; border-radius: 0 4px 4px 0;"><p style="margin: 0 0 6px 0; font-size: 16px; font-weight: bold; color: #111111;">Заголовок блоку</p><p style="margin: 0; font-size: 15px; color: #212529; line-height: 1.55;">Введіть важливий текст тут...</p></div><p style="margin: 0 0 12px 0;"><br></p>`;
+        execEmailCmd('insertHTML', boxHtml);
+    }
+
+    function applyEmailTemplate(templateId) {
+        const delBtn = document.getElementById('btnDeleteTemplate');
+        if (!templateId) {
+            if (delBtn) delBtn.style.display = 'none';
+            return;
+        }
+        const tpl = emailTemplatesList.find(t => String(t.id) === String(templateId));
+        if (!tpl) return;
+
+        if (delBtn) delBtn.style.display = 'inline-block';
+
+        const subjectInput = document.getElementById('subject');
+        if (subjectInput && tpl.subject) {
+            subjectInput.value = tpl.subject;
+        }
+
+        const editor = document.getElementById('emailEditor');
+        if (editor) {
+            let html = tpl.body_html || '';
+            const contactName = (currentClientContactName || '').trim();
+            const companyName = (currentClientCompanyName || '').trim();
+
+            if (contactName !== '') {
+                html = html.replace(/\[Name\]/g, contactName);
+            } else {
+                html = html.replace(/\[Name\]\s+and\s+the\s+entire\s+/gi, '');
+                html = html.replace(/\[Name\]/g, 'Partner');
+            }
+
+            if (companyName !== '') {
+                html = html.replace(/\[Company\]/g, companyName);
+            } else {
+                html = html.replace(/\s*\[Company\]\s*/g, ' ');
+            }
+
+            editor.innerHTML = html;
+        }
+    }
+
+    function saveCurrentAsTemplate() {
+        const subjectInput = document.getElementById('subject');
+        const editor = document.getElementById('emailEditor');
+        const selectEl = document.getElementById('emailTemplateSelect');
+        if (!editor) return;
+
+        let defaultName = '';
+        if (selectEl && selectEl.value) {
+            const existing = emailTemplatesList.find(t => String(t.id) === String(selectEl.value));
+            if (existing) defaultName = existing.name;
+        }
+
+        const tplName = prompt('Введіть назву шаблону (якщо вказати існуючу назву — шаблон оновиться):', defaultName);
+        if (!tplName || !tplName.trim()) return;
+
+        fetch('/save_email_template', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                name: tplName.trim(),
+                subject: subjectInput ? subjectInput.value.trim() : '',
+                body_html: editor.innerHTML.trim()
+            })
+        })
+        .then(r => r.json())
+        .then(data => {
+            if (data.success && data.template) {
+                const idx = emailTemplatesList.findIndex(t => String(t.id) === String(data.template.id));
+                if (idx >= 0) {
+                    emailTemplatesList[idx] = data.template;
+                } else {
+                    emailTemplatesList.push(data.template);
+                    const opt = document.createElement('option');
+                    opt.value = data.template.id;
+                    opt.text = data.template.name;
+                    selectEl.appendChild(opt);
+                }
+                selectEl.value = data.template.id;
+                const delBtn = document.getElementById('btnDeleteTemplate');
+                if (delBtn) delBtn.style.display = 'inline-block';
+                alert(data.message);
+            } else {
+                alert(data.message || 'Не вдалося зберегти шаблон.');
+            }
+        })
+        .catch(() => alert('Помилка з\'єднання при збереженні шаблону.'));
+    }
+
+    function deleteSelectedTemplate() {
+        const selectEl = document.getElementById('emailTemplateSelect');
+        if (!selectEl || !selectEl.value) return;
+        const tplId = selectEl.value;
+        const tpl = emailTemplatesList.find(t => String(t.id) === String(tplId));
+        if (!confirm(`Видалити шаблон «${tpl ? tpl.name : ''}»?`)) return;
+
+        fetch(`/delete_email_template/${tplId}`, { method: 'POST' })
+        .then(r => r.json())
+        .then(data => {
+            if (data.success) {
+                emailTemplatesList = emailTemplatesList.filter(t => String(t.id) !== String(tplId));
+                const opt = selectEl.querySelector(`option[value="${tplId}"]`);
+                if (opt) opt.remove();
+                selectEl.value = '';
+                const delBtn = document.getElementById('btnDeleteTemplate');
+                if (delBtn) delBtn.style.display = 'none';
+            } else {
+                alert(data.message || 'Помилка видалення.');
+            }
+        });
+    }
+    let wYear = new Date().getFullYear();
+    let wMonth = new Date().getMonth();
+    const wMonthNames = ["Січень", "Лютий", "Березень", "Квітень", "Травень", "Червень", "Липень", "Серпень", "Вересень", "Жовтень", "Листопад", "Грудень"];
+
+    const LOST_DEMAND_BRANDS = ['Vaderstad', 'Horsch', 'Pottinger', 'Gaspardo', 'Kverneland', 'Bednar'];
+
+    function pickLostDemandBrand(inputId, brandName) {
+        const input = document.getElementById(inputId);
+        if (!input) return;
+        const cur = (input.value || '').trim();
+        if (!cur) {
+            input.value = brandName;
+        } else if (LOST_DEMAND_BRANDS.some(b => b.toLowerCase() === cur.toLowerCase())) {
+            input.value = brandName;
+        } else if (!cur.toLowerCase().includes(brandName.toLowerCase())) {
+            input.value = cur + ' ' + brandName;
+        }
+        input.focus();
+    }
+
+    function toggleClientWarehouseField(catSelectId, boxId, whSelectId) {
+        const catSel = document.getElementById(catSelectId);
+        const box = document.getElementById(boxId);
+        const whSel = document.getElementById(whSelectId);
+        if (!catSel || !box) return;
+        if (catSel.value === 'Так') {
+            box.style.display = 'block';
+        } else {
+            box.style.display = 'none';
+            if (whSel) whSel.value = 'Ні';
+        }
+    }
+
+    function togglePriceSourceCustom(selectEl, customInputId) {
+        const customInput = document.getElementById(customInputId);
+        if (!customInput) return;
+        if (selectEl.value === '__custom__') {
+            customInput.style.display = 'block';
+            customInput.focus();
+        } else {
+            customInput.style.display = 'none';
+            customInput.value = '';
+        }
+    }
+
+    function updateClientLostDemandPreview() {
+        const qty = parseFloat(document.getElementById('cli_ld_qty')?.value || '0') || 0;
+        const price = parseFloat(document.getElementById('cli_ld_price')?.value || '0') || 0;
+        const val = Math.max(0, qty * price);
+        const badge = document.getElementById('cli_ld_preview_badge');
+        if (badge) {
+            badge.innerText = 'Упущена вигода: ' + val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+        }
+    }
+
+    function previewSelectedBanner(filename) {
+        const box = document.getElementById('bannerPreviewBox');
+        const img = document.getElementById('bannerPreviewImg');
+        if (filename) {
+            img.src = '/static/banners/' + encodeURIComponent(filename);
+            box.style.display = 'block';
+        } else {
+            img.src = '';
+            box.style.display = 'none';
+        }
+    }
+
+    function setRole(role) {
+        localStorage.setItem('crm_role', role);
+        const quickAuthor = document.getElementById('quick_unanswered_author');
+        if (quickAuthor) quickAuthor.value = role;
+        const refusalAuthor = document.getElementById('refusal_author_input');
+        if (refusalAuthor) refusalAuthor.value = role;
+    }
+
+    let refusalSubmitted = false;
+
+    function handleDealStageChange(selectEl) {
+        if (selectEl.value === 'refused') {
+            refusalSubmitted = false;
+            const reasonArea = document.getElementById('refusal_reason_text');
+            if (reasonArea) reasonArea.value = '';
+            const modalEl = document.getElementById('refusalModal');
+            if (modalEl) {
+                const modal = new bootstrap.Modal(modalEl);
+                modal.show();
+            }
+        } else {
+            selectEl.setAttribute('data-prev-stage', selectEl.value);
+        }
+    }
+
+    function toggleDealStageVisibility() {
+        const interestSelect = document.getElementById('client_interest_level');
+        const dealContainer = document.getElementById('deal_stage_container');
+        const stageSelect = document.getElementById('client_deal_stage');
+
+        if (interestSelect && interestSelect.value === 'зацікавленість') {
+            if (dealContainer) dealContainer.style.display = 'block';
+        } else {
+            if (dealContainer) dealContainer.style.display = 'none';
+            if (stageSelect) stageSelect.value = 'none';
+        }
+    }
+
+    function checkWorkload(dateStr) {
+        const badgeBox = document.getElementById('workload_badge_box');
+        if (!badgeBox) return;
+        if (!dateStr) { badgeBox.innerHTML = ''; return; }
+        const count = eventsByDate[dateStr] || 0;
+        let badgeHtml = '';
+        if (count <= 10) { badgeHtml = `<span class="badge bg-success w-100 py-1">🟢 На ${dateStr} заплановано: ${count} под. (День вільний)</span>`; } 
+        else if (count <= 15) { badgeHtml = `<span class="badge bg-warning text-dark w-100 py-1">🟡 На ${dateStr} заплановано: ${count} под. (Помірне навантаження)</span>`; } 
+        else { badgeHtml = `<span class="badge bg-danger w-100 py-1">🔴 На ${dateStr} заплановано: ${count} под. (Високе завантаження!)</span>`; }
+        badgeBox.innerHTML = badgeHtml;
+    }
+
+    function renderWorkloadCalendar() {
+        const titleEl = document.getElementById('wMonthTitle');
+        if (titleEl) titleEl.innerText = wMonthNames[wMonth] + " " + wYear;
+        const firstDayIndex = new Date(wYear, wMonth, 1).getDay();
+        const shiftDay = firstDayIndex === 0 ? 6 : firstDayIndex - 1;
+        const totalDays = new Date(wYear, wMonth + 1, 0).getDate();
+        let gridHtml = "<tr>";
+        for (let i = 0; i < shiftDay; i++) { gridHtml += "<td></td>"; }
+        let currentDayCount = shiftDay;
+        for (let day = 1; day <= totalDays; day++) {
+            if (currentDayCount === 7) { gridHtml += "</tr><tr>"; currentDayCount = 0; }
+            let mNum = wMonth + 1;
+            let mStr = mNum < 10 ? "0" + mNum : mNum;
+            let dStr = day < 10 ? "0" + day : day;
+            let dateKey = `${wYear}-${mStr}-${dStr}`;
+            let count = eventsByDate[dateKey] || 0;
+            let bgClass = "bg-light text-dark";
+            let badgeClass = "badge bg-secondary";
+            if (count <= 10 && count > 0) { bgClass = "bg-success-subtle text-success border-success"; badgeClass = "badge bg-success"; } 
+            else if (count >= 11 && count <= 15) { bgClass = "bg-warning-subtle text-dark border-warning"; badgeClass = "badge bg-warning text-dark"; } 
+            else if (count > 15) { bgClass = "bg-danger-subtle text-danger border-danger"; badgeClass = "badge bg-danger"; }
+            gridHtml += `<td class="${bgClass} p-2 text-center" style="cursor:pointer; height:45px;" onclick="selectWorkloadDate('${dateKey}')"><strong class="d-block">${day}</strong><span class="${badgeClass}" style="font-size:0.65rem;">${count}</span></td>`;
+            currentDayCount++;
+        }
+        while (currentDayCount < 7 && currentDayCount > 0) { gridHtml += "<td></td>"; currentDayCount++; }
+        gridHtml += "</tr>";
+        
+        const bodyEl = document.getElementById('wCalendarBody');
+        if (bodyEl) bodyEl.innerHTML = gridHtml;
+    }
+
+    function changeWMonth(dir) { wMonth += dir; if (wMonth > 11) { wMonth = 0; wYear++; } if (wMonth < 0) { wMonth = 11; wYear--; } renderWorkloadCalendar(); }
+    
+    function selectWorkloadDate(dateStr) { 
+        const input = document.getElementById('next_event_date_input'); 
+        if (input) {
+            input.value = dateStr; 
+            checkWorkload(dateStr); 
+        }
+        
+        const typeSelect = document.getElementById('next_event_type_select');
+        if (typeSelect && !typeSelect.value) {
+            typeSelect.value = 'call';
+        }
+        
+        const modalEl = document.getElementById('workloadModal'); 
+        if (modalEl) {
+            const modal = bootstrap.Modal.getInstance(modalEl); 
+            if (modal) modal.hide(); 
+        }
+    }
+
+    function addAftermarketTag(tagName) {
+        const input = document.getElementById('aftermarket_companies');
+        if (!input) return;
+        let current = input.value.split(',').map(s => s.trim()).filter(s => s.length > 0 && s !== '-');
+        
+        if (!current.includes(tagName)) {
+            current.push(tagName);
+            input.value = current.join(', ');
+        }
+    }
+
+    function runAiBrandDetection(clientId) {
+        const btn = document.getElementById('btnAiBrands');
+        if (!btn) return;
+        const originalText = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '⏳ Аналізую через Gemini...';
+
+        fetch(`/detect_brands_ai/${clientId}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
+        })
+        .then(response => response.json())
+        .then(data => {
+            btn.disabled = false;
+            btn.innerHTML = originalText;
+            
+            if (data.success) {
+                if (data.brands) {
+                    const brandsLower = data.brands.map(b => b.toLowerCase());
+                    
+                    const bVaderstad = document.getElementById('b_vaderstad');
+                    if (bVaderstad) bVaderstad.checked = brandsLower.some(b => b.includes('vaderstad'));
+                    
+                    const bGaspardo = document.getElementById('b_gaspardo');
+                    if (bGaspardo) bGaspardo.checked = brandsLower.some(b => b.includes('gaspardo'));
+                    
+                    const bHorsch = document.getElementById('b_horsch');
+                    if (bHorsch) bHorsch.checked = brandsLower.some(b => b.includes('horsch'));
+                    
+                    const bKverneland = document.getElementById('b_kverneland');
+                    if (bKverneland) bKverneland.checked = brandsLower.some(b => b.includes('kverneland'));
+                    
+                    const bPottinger = document.getElementById('b_pottinger');
+                    if (bPottinger) bPottinger.checked = brandsLower.some(b => b.includes('pottinger'));
+                }
+
+                if (data.aftermarket && data.aftermarket.length > 0) {
+                    const aftermarketInput = document.getElementById('aftermarket_companies');
+                    if (aftermarketInput) {
+                        aftermarketInput.value = data.aftermarket.join(', ');
+                    }
+                }
+
+                alert(data.message);
+            } else {
+                alert('Помилка: ' + data.message);
+            }
+        })
+        .catch(err => {
+            btn.disabled = false;
+            btn.innerHTML = originalText;
+            alert('Помилка виконання запиту до ШІ-агента.');
+        });
+    }
+
+    document.addEventListener("DOMContentLoaded", function() {
+        const savedRole = localStorage.getItem('crm_role') || 'Продажі';
+        if (savedRole === 'CEO') { document.getElementById('role_ceo').checked = true; } else { document.getElementById('role_sales').checked = true; }
+        setRole(savedRole);
+
+        const initDate = document.getElementById('next_event_date_input')?.value;
+        if (initDate) { checkWorkload(initDate); }
+
+        toggleDealStageVisibility();
+
+        const typeUnanswered = document.getElementById('type_unanswered');
+        const resText = document.getElementById('negotiation_result_text');
+        if (typeUnanswered && resText) {
+            typeUnanswered.addEventListener('change', function() {
+                if (this.checked && !resText.value.trim()) {
+                    resText.value = "Не підіймає слухавку / Немає відповіді";
+                }
+            });
+        }
+
+        const refusalForm = document.getElementById('refusalForm');
+        if (refusalForm) {
+            refusalForm.addEventListener('submit', function() {
+                refusalSubmitted = true;
+            });
+        }
+
+        const crmEmailForm = document.getElementById('crmEmailForm');
+        if (crmEmailForm) {
+            crmEmailForm.addEventListener('submit', function(e) {
+                const editor = document.getElementById('emailEditor');
+                const htmlInput = document.getElementById('emailBodyHtmlInput');
+                const textArea = document.getElementById('emailBodyTextarea');
+                if (editor) {
+                    const plainText = (editor.innerText || '').trim();
+                    if (!plainText) {
+                        e.preventDefault();
+                        alert('Будь ласка, введіть текст повідомлення перед відправкою.');
+                        editor.focus();
+                        return;
+                    }
+                    if (htmlInput) htmlInput.value = editor.innerHTML;
+                    if (textArea) textArea.value = plainText;
+                }
+            });
+        }
+
+        const refusalModalEl = document.getElementById('refusalModal');
+        if (refusalModalEl) {
+            refusalModalEl.addEventListener('hidden.bs.modal', function() {
+                if (!refusalSubmitted) {
+                    const stageSelect = document.getElementById('client_deal_stage');
+                    if (stageSelect) {
+                        stageSelect.value = stageSelect.getAttribute('data-prev-stage') || 'none';
+                    }
+                }
+            });
+        }
+    });
+</script>
+{% endblock %}
